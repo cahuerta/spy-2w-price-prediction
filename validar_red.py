@@ -320,6 +320,7 @@ FILOSOFIAS = {     # qué cifras lee la capa de cada inversor
     "Lynch": ["crec_util", "r_util", "peg_inv", "crec_ing"],
     "Kiyosaki": ["caja_act", "r_caja", "r_div"],
     "Musk": ["crec_ing", "id_ing", "capex_ing"],
+    "Eventos": ["sorpresa_util", "sorpresa_ing", "sorpresa_reciente", "compras_ejec", "n_compras_ejec"],
 }
 
 
@@ -420,6 +421,63 @@ def descargar_fundamentales(tickers, cache, refrescar):
     return datos
 
 
+def descargar_insiders(tickers, desde, cache, refrescar):
+    """Compras y ventas de directores y ejecutivos en su propia empresa (formularios 3/4/5 de la
+    SEC, archivos trimestrales gratis). Devuelve una fila por transacción de compra (P) o venta (S)
+    en el mercado abierto, con la fecha en que se PUBLICÓ (desde ahí se puede usar)."""
+    import io
+    import zipfile
+    import requests
+    if os.path.exists(cache) and not refrescar:
+        df = pd.read_csv(cache, parse_dates=["pub"])
+        print(f"Compras de ejecutivos: usando {cache} ({len(df)} transacciones)")
+        return df
+    contacto = os.getenv("SEC_CONTACT") or "github.com/cahuerta/spy-2w-price-prediction"
+    ses = requests.Session()
+    ses.headers.update({"User-Agent": f"validar_red {contacto}", "Accept-Encoding": "gzip, deflate"})
+    quiero = {t.upper() for t in tickers}
+    partes = []
+    hoy = pd.Timestamp.today()
+    print("Compras de ejecutivos (SEC, formulario 4): bajando archivos trimestrales...", flush=True)
+    for anio in range(desde.year, hoy.year + 1):
+        for q in range(1, 5):
+            if pd.Timestamp(anio, 3 * q - 2, 1) > hoy:
+                break
+            url = (f"https://www.sec.gov/files/structureddata/data/insider-transactions-data-sets/"
+                   f"{anio}q{q}_form345.zip")
+            try:
+                r = ses.get(url, timeout=180)
+                if r.status_code != 200:
+                    print(f"  {anio}q{q}: no disponible ({r.status_code})")
+                    continue
+                z = zipfile.ZipFile(io.BytesIO(r.content))
+                nom = {n.split("/")[-1].upper(): n for n in z.namelist()}
+                sub = pd.read_csv(z.open(nom["SUBMISSION.TSV"]), sep="\t", dtype=str,
+                                  usecols=["ACCESSION_NUMBER", "FILING_DATE", "ISSUERTRADINGSYMBOL"])
+                tr = pd.read_csv(z.open(nom["NONDERIV_TRANS.TSV"]), sep="\t", dtype=str,
+                                 usecols=["ACCESSION_NUMBER", "TRANS_CODE", "TRANS_SHARES", "TRANS_PRICEPERSHARE"])
+                tr = tr[tr["TRANS_CODE"].isin(["P", "S"])]
+                m = tr.merge(sub, on="ACCESSION_NUMBER")
+                m["sym"] = m["ISSUERTRADINGSYMBOL"].str.upper().str.strip()
+                m = m[m["sym"].isin(quiero)]
+                valor = pd.to_numeric(m["TRANS_SHARES"], errors="coerce") * \
+                    pd.to_numeric(m["TRANS_PRICEPERSHARE"], errors="coerce")
+                partes.append(pd.DataFrame({
+                    "sym": m["sym"], "acc": m["ACCESSION_NUMBER"], "codigo": m["TRANS_CODE"],
+                    "pub": pd.to_datetime(m["FILING_DATE"], errors="coerce", format="mixed"),
+                    "valor": valor.where(m["TRANS_CODE"] == "P", -valor)}))
+                print(f"  {anio}q{q}: {len(m)} compras/ventas de estas empresas", flush=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"  {anio}q{q}: error ({e})")
+            time.sleep(0.3)
+    if not partes:
+        print("Compras de ejecutivos: no se pudo bajar nada; esa parte queda en neutro.")
+        return None
+    df = pd.concat(partes).dropna(subset=["pub", "valor"])
+    df.to_csv(cache, index=False)
+    return df
+
+
 def serie_pit(filas, fechas):
     """Valor vigente cada día usando SOLO lo ya publicado (desde el día hábil siguiente a la
     publicación). Devuelve (valor actual, valor del período anterior)."""
@@ -437,12 +495,13 @@ def serie_pit(filas, fechas):
     return cur, prev
 
 
-def panel_fundamentales(datos, tickers, fechas, close_raw):
+def panel_fundamentales(datos, tickers, fechas, close_raw, insiders=None):
     """Arma las variables de cada filosofía, todas con datos conocidos ese día. Cada una se
     convierte en posición entre todas las acciones (de -0.5 a +0.5); sin dato = 0 (neutro)."""
     T, N = len(fechas), len(tickers)
     base = {k: np.full((T, N), np.nan) for k in
-            ["ing", "ing_p", "util", "util_p", "op", "fop", "capex", "idi", "div", "pat", "act", "acc", "estab"]}
+            ["ing", "ing_p", "util", "util_p", "op", "fop", "capex", "idi", "div", "pat", "act", "acc", "estab",
+             "ing_ant", "util_ant", "pub_ord"]}
     con_datos = 0
     for j, tk in enumerate(tickers):
         d = datos.get(tk)
@@ -459,6 +518,10 @@ def panel_fundamentales(datos, tickers, fechas, close_raw):
                 if previos:
                     hace_un_anio.append((fin, pub, previos[0]))
             base[k + "_p"][:, j], _ = serie_pit(hace_un_anio, fechas)
+            _, base[k + "_ant"][:, j] = serie_pit(filas_k, fechas)       # informe anterior (hace ~3 meses)
+        # fecha del último informe publicado (para saber qué tan reciente es la sorpresa)
+        base["pub_ord"][:, j], _ = serie_pit([(f[0], f[1], pd.Timestamp(f[1]).toordinal())
+                                              for f in d.get("util", [])], fechas)
         for k in ("op", "fop", "capex", "idi", "div", "pat", "act", "acc"):
             base[k][:, j], _ = serie_pit(d.get(k, []), fechas)
         act_fin = {f[0]: f[2] for f in d.get("act", [])}
@@ -494,7 +557,29 @@ def panel_fundamentales(datos, tickers, fechas, close_raw):
             "caja_act": base["fop"] / base["act"],
             "id_ing": np.nan_to_num(base["idi"], nan=0.0) / ing,
             "capex_ing": capex / ing,
+            # --- eventos: qué pasó recién ---
+            "sorpresa_util": np.clip((base["util"] - base["util_ant"]) / np.abs(base["util_ant"]), -2, 2),
+            "sorpresa_ing": np.clip(base["ing"] / np.where(base["ing_ant"] > 0, base["ing_ant"], np.nan) - 1, -1, 1),
         }
+        dias = np.array([f.toordinal() for f in fechas])[:, None] - base["pub_ord"]
+        cols["sorpresa_reciente"] = cols["sorpresa_util"] * np.exp(-np.clip(dias, 0, None) / 30.0)
+        neto, ncomp = np.full((T, N), np.nan), np.full((T, N), np.nan)
+        if insiders is not None and len(insiders):
+            for j, tk in enumerate(tickers):
+                ev = insiders[insiders["sym"] == tk.upper()]
+                if ev.empty:
+                    neto[:, j], ncomp[:, j] = 0.0, 0.0
+                    continue
+                pos = fechas.searchsorted(ev["pub"].values, side="right")   # se usa desde el día hábil siguiente
+                ok = pos < T
+                v = np.zeros(T)
+                c_ = np.zeros(T)
+                np.add.at(v, pos[ok], ev["valor"].values[ok])
+                np.add.at(c_, pos[ok], (ev["codigo"].values[ok] == "P").astype(float))
+                neto[:, j] = pd.Series(v).rolling(63, min_periods=1).sum().values     # últimos ~3 meses
+                ncomp[:, j] = pd.Series(c_).rolling(63, min_periods=1).sum().values
+        cols["compras_ejec"] = neto / mcap
+        cols["n_compras_ejec"] = ncomp
         nombres = list(cols)
         F = np.stack([pd.DataFrame(np.where(np.isfinite(cols[k]), cols[k], np.nan)).rank(axis=1, pct=True)
                       .values - 0.5 for k in nombres], axis=2)
@@ -549,7 +634,7 @@ def fund_demo(p, tickers):
     return datos, p["close"].copy()
 
 
-def construir(p, tickers, usar_rel=True, fund=None, close_raw=None):
+def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=None):
     ctx = [x for x in CONTEXTO if x in p["close"].columns]
     o, h, l, c, v = (p[k][tickers + [BENCH] + ctx] for k in ("open", "high", "low", "close", "volume"))
     ret1 = np.log(c / c.shift(1))
@@ -620,7 +705,7 @@ def construir(p, tickers, usar_rel=True, fund=None, close_raw=None):
     global NF_PRECIO, GRUPOS
     NF_PRECIO, GRUPOS = F.shape[2], {}
     if fund is not None:
-        Ff, g = panel_fundamentales(fund, tickers, c.index, close_raw)
+        Ff, g = panel_fundamentales(fund, tickers, c.index, close_raw, insiders)
         F = np.concatenate([F, Ff], axis=2)
         GRUPOS = {nom: [NF_PRECIO + i for i in idx] for nom, idx in g.items()}
 
@@ -1083,16 +1168,17 @@ def main():
         p = a_paneles(descargar_alpaca(args.years, args.cache, args.refresh, obtener_universo(args.universo)))
     p, tickers = limpiar(p)
     tickers = filtrar_liquidas(p, tickers, args.liquidas)
-    fund = close_raw = None
+    fund = close_raw = insiders = None
     if not args.sin_fundamentales and (args.demo in (None, "calidad")):
         if args.demo:
             fund, close_raw = fund_demo(p, tickers)
         else:
             fund = descargar_fundamentales(tickers, args.sec_cache, args.refresh)
+            insiders = descargar_insiders(tickers, p["close"].index[0], "insiders_sec.csv", args.refresh)
             close_raw = a_paneles(descargar_alpaca(args.years, "barras_raw.csv", args.refresh, tickers,
                                                    raw=True))["close"]
     F, Y, R, spyR, fechas = construir(p, tickers, usar_rel=not args.sin_relaciones,
-                                      fund=fund, close_raw=close_raw)
+                                      fund=fund, close_raw=close_raw, insiders=insiders)
     T, N, H = Y.shape
     print(f"{N} acciones, {T} días ({fechas[0].date()} a {fechas[-1].date()}).")
 
