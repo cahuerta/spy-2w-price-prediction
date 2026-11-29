@@ -1202,12 +1202,18 @@ def base_escalonada(S, t0, t1, k=10, cada=63, partes=3, sectores=None, max_secto
 TOPE = 0.15   # máximo por acción en el gestor; lo que sobra queda en SPY
 
 
+SECTORES_G = None   # sector de cada acción para la base del gestor
+MAX_SECTOR_G = None
+
+
 def recorrer(net, Xn, S, M, R, spyR, t0, t1, w0, cost_bps, k=10):
-    """Simula día a día de t0 a t1. Devuelve exceso neto sobre SPY de cada día, rotación y pesos."""
+    """Simula día a día de t0 a t1. Devuelve, para cada día, cuánto le ganó el gestor a la regla
+    fija ('Todas juntas' escalonada) después de costos, además de la rotación y los pesos."""
     import torch
     N = Xn.shape[1]
-    B = torch.from_numpy(base_escalonada(S.numpy(), t0, t1, k))
-    w = w0
+    B = torch.from_numpy(base_escalonada(S.numpy(), t0, t1, k, sectores=SECTORES_G, max_sector=MAX_SECTOR_G))
+    w = B[t0] if w0 is None else w0
+    wb = B[t0] if w0 is None else w0
     exc, rot, pesos, objs = [], [], [], []
     for t in range(t0, t1 + 1):
         obj, vel = net(Xn[t], S[t], M[t] | (B[t, :N] > 0), w, B[t])
@@ -1215,10 +1221,13 @@ def recorrer(net, Xn, S, M, R, spyR, t0, t1, w0, cost_bps, k=10):
         obj = torch.cat([acc, (1.0 - acc.sum()).reshape(1)])     # el resto va a SPY
         w_new = w + vel * (obj - w)
         giro = (w_new - w).abs().sum()
+        giro_b = (B[t] - wb).abs().sum()
         if t + 2 < len(spyR):
             ret = (w_new[:N] * R[t + 2]).sum() + w_new[N] * spyR[t + 2]
-            exc.append(ret - spyR[t + 2] - cost_bps * 1e-4 * giro)
+            ret_b = (B[t, :N] * R[t + 2]).sum() + B[t, N] * spyR[t + 2]
+            exc.append((ret - cost_bps * 1e-4 * giro) - (ret_b - cost_bps * 1e-4 * giro_b))
             rot.append(giro)
+        wb = B[t]
         pesos.append(w_new)
         objs.append(obj)
         w = w_new
@@ -1242,9 +1251,16 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
           f"de cada una (máx. {TOPE * 100:.0f}%; el resto en SPY) y cuánto rotar, pagando {args.cost_bps:g} pb por cada operación.",
           flush=True)
     ultimo = None
+    global SECTORES_G, MAX_SECTOR_G
+    SECTORES_G, MAX_SECTOR_G = [SECTOR_DE.get(t) for t in tickers], args.max_sector
+    VENT, N_VENT = 63, 12            # ventanas de entrenamiento: 12 por época, de 63 días cada una
+
+    def nota(d):                      # le gana a la regla de forma pareja (no solo un día de suerte)
+        return -d.mean() / (d.std() + 5e-4)
+
     for k, (a, b) in enumerate(tr_list, 1):
         t_fin = a - gap - 1
-        t_ini = t_fin - TRAIN_DAYS + 1
+        t_ini = LOOKBACK + WARMUP     # TODO el historial disponible hasta ese momento (crece con el tiempo)
         v_ini = t_fin - val_len + 1
         fit_fin = v_ini - gap - 1
         mu = F[t_ini:t_fin + 1].reshape(-1, nf).mean(axis=0)
@@ -1259,21 +1275,21 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
             opt = torch.optim.AdamW(net.parameters(), lr=3e-3, weight_decay=1e-3)
             mejor, estado, malas = np.inf, None, 0
             t0_ = time.time()
+            rng_s = np.random.default_rng(s)
             for ep in range(args.epochs or 40):
                 net.train()
-                ini = t_ini + int(np.random.default_rng(s * 1000 + ep).integers(0, 21))
-                ex, rot, _, _ = recorrer(net, Xn, St, Mt, Rt, sp, ini, fit_fin, w_spy, 4 * args.cost_bps, args.k)
-                ex = torch.stack(ex)
-                perdida = -ex.mean() / (ex.std() + 1e-5)
-                opt.zero_grad()
-                perdida.backward()
-                torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
-                opt.step()
+                for ini in rng_s.integers(t_ini, fit_fin - VENT - 2, size=N_VENT):
+                    ex, _, _, _ = recorrer(net, Xn, St, Mt, Rt, sp, int(ini), int(ini) + VENT, None,
+                                           4 * args.cost_bps, args.k)
+                    perdida = nota(torch.stack(ex))
+                    opt.zero_grad()
+                    perdida.backward()
+                    torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
+                    opt.step()
                 net.eval()
                 with torch.no_grad():
-                    exv, _, _, _ = recorrer(net, Xn, St, Mt, Rt, sp, v_ini, t_fin, w_spy, 4 * args.cost_bps, args.k)
-                    exv = torch.stack(exv)
-                    vl = float(-exv.mean() / (exv.std() + 1e-5))
+                    exv, _, _, _ = recorrer(net, Xn, St, Mt, Rt, sp, v_ini, t_fin, None, 4 * args.cost_bps, args.k)
+                    vl = float(nota(torch.stack(exv)))
                 if vl < mejor - 1e-4:
                     mejor, malas = vl, 0
                     estado = {kk: vv.clone() for kk, vv in net.state_dict().items()}
@@ -1286,7 +1302,8 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
             with torch.no_grad():
                 _, _, pesos, _ = recorrer(net, Xn, St, Mt, Rt, sp, a, b, w_spy, args.cost_bps, args.k)
             acum += torch.stack(pesos).numpy()
-            print(f"  tramo {k}/{len(tr_list)} semilla {s}: Sharpe val {-mejor * np.sqrt(252):+.2f}, "
+            print(f"  tramo {k}/{len(tr_list)} semilla {s}: {t_fin - t_ini + 1} días de historia, "
+                  f"ventaja sobre la regla en validación {-mejor * np.sqrt(252):+.2f} (ratio anual), "
                   f"{time.time() - t0_:.0f}s", flush=True)
             ultimo = (net, Xn)
         W[a:b + 1] = acum / args.seeds
@@ -1334,9 +1351,10 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
               f"  {giro * 100:>8.0f}%{nacc:>9.1f}{enspy * 100:>6.0f}%")
     print(f"  {'SPY':<24}{ss['ann'] * 100:>9.1f}%{ss['sharpe']:>8.2f}")
     print(f"  (sector conocido para {con_sector} de {N} acciones; sin sector no se limita)")
-    g, bse = res["gestor red"][0], res["Todas juntas escalonada"][0]
+    clave_base = f"escalonada máx {args.max_sector}/sector"
+    g, bse = res["gestor red"][0], res[clave_base][0]
     ok = res["gestor red"][1] and g["sharpe"] > bse["sharpe"] + 0.05 and g["ann"] > bse["ann"] + 0.005
-    print(f"  Veredicto: la red {'GOBIERNA MEJOR' if ok else 'todavía NO mejora'} que 'Todas juntas' escalonada "
+    print(f"  Veredicto: la red {'GOBIERNA MEJOR' if ok else 'todavía NO mejora'} que la regla fija ({clave_base}) "
           f"(debe ganarle a SPY, y a la base por al menos 0,5 puntos de retorno y 0,05 de Sharpe).")
 
     # ---- portafolio de hoy y ejemplos de depositar / retirar ----
