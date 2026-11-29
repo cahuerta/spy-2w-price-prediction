@@ -1286,6 +1286,37 @@ def base_escalonada(S, t0, t1, k=10, cada=63, partes=3, sectores=None, max_secto
 
 
 TOPE = 0.15   # máximo por acción en el gestor; lo que sobra queda en SPY
+BANDA = 0.02  # no se toca una acción si el cambio es menor a esto (2% del portafolio)
+
+
+def con_banda(w, w_new):
+    """Solo se mueven las acciones cuyo cambio supera la banda; el resto se queda como está.
+    Lo que sobra o falta se ajusta con SPY (que no tiene costo de rotar entre acciones)."""
+    import torch
+    N = w.shape[0] - 1
+    mover = (w_new[:N] - w[:N]).abs() >= BANDA
+    acc = torch.where(mover, w_new[:N], w[:N])
+    meta = w_new[:N].sum()                       # lo que la red quiere invertido en acciones
+    if acc.sum() > 1e-6:
+        acc = acc * (meta / acc.sum())           # no dejar plata ociosa en SPY por la banda
+    return torch.cat([acc, (1.0 - acc.sum()).clamp(min=0.0).reshape(1)])
+
+
+def banda_np(Wx, tr_list):
+    """La misma banda aplicada al portafolio final (promedio de semillas), día a día."""
+    W2 = Wx.copy()
+    N = Wx.shape[1] - 1
+    for a, b in tr_list:
+        w = np.r_[np.zeros(N), 1.0]
+        for t in range(a, b + 1):
+            obj = Wx[t]
+            mover = np.abs(obj[:N] - w[:N]) >= BANDA
+            acc = np.where(mover, obj[:N], w[:N])
+            if acc.sum() > 1e-6:
+                acc = acc * (obj[:N].sum() / acc.sum())
+            w = np.r_[acc, max(0.0, 1.0 - acc.sum())]
+            W2[t] = w
+    return W2
 
 
 SECTORES_G = None   # sector de cada acción para la base del gestor
@@ -1305,7 +1336,7 @@ def recorrer(net, Xn, S, M, R, spyR, t0, t1, w0, cost_bps, k=10):
         obj, vel = net(Xn[t], S[t], M[t] | (B[t, :N] > 0), w, B[t])
         acc = torch.clamp(obj[:N], max=TOPE)                     # tope por acción
         obj = torch.cat([acc, (1.0 - acc.sum()).reshape(1)])     # el resto va a SPY
-        w_new = w + vel * (obj - w)
+        w_new = con_banda(w, w + vel * (obj - w))
         giro = (w_new - w).abs().sum()
         giro_b = (B[t] - wb).abs().sum()
         if t + 2 < len(spyR):
@@ -1334,7 +1365,7 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
     val_len = int(TRAIN_DAYS * VAL_FRAC)
     W = np.full((T, N + 1), np.nan)
     print(f"\nGestor diario: cada día revisa las {args.candidatas} mejores de 'Todas juntas', decide el tamaño "
-          f"de cada una (máx. {TOPE * 100:.0f}%; el resto en SPY) y cuánto rotar, pagando {args.cost_bps:g} pb por cada operación.",
+          f"de cada una (máx. {TOPE * 100:.0f}%; el resto en SPY; no mueve cambios menores a {BANDA * 100:.0f}%) y cuánto rotar, pagando {args.cost_bps:g} pb por cada operación.",
           flush=True)
     ultimo = None
     global SECTORES_G, MAX_SECTOR_G
@@ -1393,6 +1424,7 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
                   f"{time.time() - t0_:.0f}s", flush=True)
             ultimo = (net, Xn)
         W[a:b + 1] = acum / args.seeds
+    W = banda_np(W, tr_list)          # promediar semillas crea cambios chicos: la banda los evita
 
     # ---- resultado con los pesos diarios (costos según lo que realmente rotó), en los MISMOS días ----
     def evaluar(Wx):

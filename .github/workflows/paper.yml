@@ -29,9 +29,10 @@ jobs:
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
         shell: bash
         run: |
+          norm() { echo "$1" | tr "[:upper:]" "[:lower:]" | sed "s/í/i/g; s/Í/i/g" | xargs; }
           EXTRA=""
-          if [ "${{ inputs.forzar }}" = "si" ]; then EXTRA="--forzar"; fi
-          if [ "${{ inputs.solo_mostrar }}" = "si" ]; then EXTRA="$EXTRA --solo-mostrar"; fi
+          if [ "$(norm "${{ inputs.forzar }}")" = "si" ]; then EXTRA="--forzar"; fi
+          if [ "$(norm "${{ inputs.solo_mostrar }}")" = "si" ]; then EXTRA="$EXTRA --solo-mostrar"; fi
           set -o pipefail
           python -u operar_paper.py $EXTRA 2>&1 | tee salida.txt
       - name: Resumen

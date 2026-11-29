@@ -53,10 +53,11 @@ jobs:
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
         shell: bash
         run: |
+          norm() { echo "$1" | tr "[:upper:]" "[:lower:]" | sed "s/í/i/g; s/Í/i/g" | xargs; }
           EXTRA=""
-          if [ "${{ inputs.relaciones }}" = "no" ]; then EXTRA="--sin-relaciones"; fi
-          if [ "${{ inputs.fundamentales }}" = "no" ]; then EXTRA="$EXTRA --sin-fundamentales"; fi
-          if [ "${{ inputs.solo_gestor }}" = "si" ]; then EXTRA="$EXTRA --solo-gestor"; fi
+          if [ "$(norm "${{ inputs.relaciones }}")" = "no" ]; then EXTRA="--sin-relaciones"; fi
+          if [ "$(norm "${{ inputs.fundamentales }}")" = "no" ]; then EXTRA="$EXTRA --sin-fundamentales"; fi
+          if [ "$(norm "${{ inputs.solo_gestor }}")" = "si" ]; then EXTRA="$EXTRA --solo-gestor"; fi
           python -u validar_red.py --universo "${{ inputs.universo }}" --seeds "${{ inputs.semillas }}" --years "${{ inputs.anios }}" --liquidas "${{ inputs.liquidas }}" --horizontes "${{ inputs.horizontes }}" --objetivo "${{ inputs.objetivo }}" $EXTRA 2>&1 | tee resultados.txt
       - name: Mostrar resultado en el resumen
         if: always()
