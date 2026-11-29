@@ -314,6 +314,8 @@ HECHOS_SALDO = {   # foto del balance en una fecha
     "pat": ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"],
     "act": ["Assets"],
 }
+GRUPO_NOTICIAS = ["sent_5d", "sent_21d", "sent_cambio", "n_noticias"]
+
 FILOSOFIAS = {     # qué cifras lee la capa de cada inversor
     "Buffett/Munger": ["roe", "margen", "solidez", "estab", "r_util", "r_caja"],
     "Graham": ["r_libro", "r_util", "solidez", "r_div"],
@@ -478,6 +480,82 @@ def descargar_insiders(tickers, desde, cache, refrescar):
     return df
 
 
+def descargar_noticias(tickers, desde, cache):
+    """Titulares de noticias de cada acción (API de noticias de Alpaca, Benzinga) y su tono según
+    FinBERT, un modelo abierto entrenado con textos financieros. A diferencia de Claude, FinBERT no
+    sabe qué pasó después, así que se puede probar con el pasado sin hacer trampa.
+    Guarda un archivo con lo ya calculado y en la próxima corrida solo baja lo nuevo."""
+    import requests
+    key, sec = os.getenv("ALPACA_API_KEY"), os.getenv("ALPACA_SECRET_KEY")
+    previo = pd.DataFrame(columns=["sym", "fecha", "tono"])
+    if os.path.exists(cache):
+        previo = pd.read_csv(cache, parse_dates=["fecha"])
+        print(f"Noticias: {len(previo)} titulares ya calculados en {cache}")
+    ini = previo["fecha"].max() + pd.Timedelta(seconds=1) if len(previo) else pd.Timestamp(desde)
+    fin = pd.Timestamp.now(tz="UTC").tz_localize(None)
+    quiero = {t.upper() for t in tickers}
+    ses = requests.Session()
+    ses.headers.update({"APCA-API-KEY-ID": key or "", "APCA-API-SECRET-KEY": sec or ""})
+    filas = []
+    print(f"Noticias: bajando titulares desde {ini.date()}...", flush=True)
+    lotes = [sorted(quiero)[i:i + 50] for i in range(0, len(quiero), 50)]
+    for mes in pd.period_range(ini, fin, freq="M"):
+        a, b = max(mes.start_time, ini), min(mes.end_time, fin)
+        for lote in lotes:
+            token = None
+            for _ in range(200):
+                params = {"symbols": ",".join(lote), "start": a.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                          "end": b.strftime("%Y-%m-%dT%H:%M:%SZ"), "limit": 50, "sort": "asc"}
+                if token:
+                    params["page_token"] = token
+                try:
+                    r = ses.get("https://data.alpaca.markets/v1beta1/news", params=params, timeout=60)
+                    if r.status_code == 429:
+                        time.sleep(15)
+                        continue
+                    r.raise_for_status()
+                except Exception as e:  # noqa: BLE001
+                    print(f"  {mes}: error ({e})")
+                    break
+                js = r.json()
+                for n in js.get("news", []):
+                    for sym in n.get("symbols", []):
+                        if sym.upper() in quiero:
+                            filas.append((sym.upper(), n.get("created_at"), n.get("headline") or ""))
+                token = js.get("next_page_token")
+                time.sleep(0.31)                       # máximo ~200 consultas por minuto
+                if not token:
+                    break
+        print(f"  {mes}: {len(filas)} titulares acumulados", flush=True)
+    if not filas:
+        return previo if len(previo) else None
+    df = pd.DataFrame(filas, columns=["sym", "fecha", "titular"])
+    df["fecha"] = pd.to_datetime(df["fecha"], utc=True, errors="coerce").dt.tz_localize(None)
+    df = df.dropna(subset=["fecha"])
+
+    print(f"Noticias: calculando el tono de {len(df)} titulares con FinBERT...", flush=True)
+    import torch
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+    tok = AutoTokenizer.from_pretrained("ProsusAI/finbert")
+    mod = AutoModelForSequenceClassification.from_pretrained("ProsusAI/finbert").eval()
+    etiquetas = {v.lower(): int(k) for k, v in mod.config.id2label.items()}
+    unicos = df["titular"].drop_duplicates().tolist()
+    tono = {}
+    with torch.no_grad():
+        for i in range(0, len(unicos), 64):
+            t = unicos[i:i + 64]
+            enc = tok(t, padding=True, truncation=True, max_length=64, return_tensors="pt")
+            pr = torch.softmax(mod(**enc).logits, dim=-1).numpy()
+            for txt, p_ in zip(t, pr):
+                tono[txt] = float(p_[etiquetas["positive"]] - p_[etiquetas["negative"]])
+            if (i // 64) % 200 == 0:
+                print(f"  {i}/{len(unicos)}", flush=True)
+    df["tono"] = df["titular"].map(tono)
+    df = pd.concat([previo, df[["sym", "fecha", "tono"]]], ignore_index=True)
+    df.to_csv(cache, index=False)
+    return df
+
+
 def serie_pit(filas, fechas):
     """Valor vigente cada día usando SOLO lo ya publicado (desde el día hábil siguiente a la
     publicación). Devuelve (valor actual, valor del período anterior)."""
@@ -495,7 +573,7 @@ def serie_pit(filas, fechas):
     return cur, prev
 
 
-def panel_fundamentales(datos, tickers, fechas, close_raw, insiders=None):
+def panel_fundamentales(datos, tickers, fechas, close_raw, insiders=None, noticias=None):
     """Arma las variables de cada filosofía, todas con datos conocidos ese día. Cada una se
     convierte en posición entre todas las acciones (de -0.5 a +0.5); sin dato = 0 (neutro)."""
     T, N = len(fechas), len(tickers)
@@ -580,11 +658,29 @@ def panel_fundamentales(datos, tickers, fechas, close_raw, insiders=None):
                 ncomp[:, j] = pd.Series(c_).rolling(63, min_periods=1).sum().values
         cols["compras_ejec"] = neto / mcap
         cols["n_compras_ejec"] = ncomp
+        if noticias is not None and len(noticias):
+            suma, cnt = np.zeros((T, N)), np.zeros((T, N))
+            col = {t.upper(): j for j, t in enumerate(tickers)}
+            nn = noticias[noticias["sym"].isin(col)]
+            # una noticia se usa desde el día hábil SIGUIENTE a su publicación
+            pos = fechas.searchsorted((nn["fecha"].dt.normalize()).values, side="right")
+            ok = pos < T
+            jj = nn["sym"].map(col).values
+            np.add.at(suma, (pos[ok], jj[ok]), nn["tono"].values[ok])
+            np.add.at(cnt, (pos[ok], jj[ok]), 1.0)
+            s5, c5 = (pd.DataFrame(x).rolling(5, min_periods=1).sum().values for x in (suma, cnt))
+            s21, c21 = (pd.DataFrame(x).rolling(21, min_periods=1).sum().values for x in (suma, cnt))
+            cols["sent_5d"] = np.where(c5 > 0, s5 / np.maximum(c5, 1), np.nan)
+            cols["sent_21d"] = np.where(c21 > 0, s21 / np.maximum(c21, 1), np.nan)
+            cols["sent_cambio"] = cols["sent_5d"] - cols["sent_21d"]
+            cols["n_noticias"] = c21
         nombres = list(cols)
         F = np.stack([pd.DataFrame(np.where(np.isfinite(cols[k]), cols[k], np.nan)).rank(axis=1, pct=True)
                       .values - 0.5 for k in nombres], axis=2)
     F = np.nan_to_num(F, nan=0.0).astype(np.float32)
     grupos = {g: [nombres.index(k) for k in ks] for g, ks in FILOSOFIAS.items()}
+    if all(k in nombres for k in GRUPO_NOTICIAS):
+        grupos["Noticias"] = [nombres.index(k) for k in GRUPO_NOTICIAS]
     return F, grupos
 
 
@@ -634,7 +730,7 @@ def fund_demo(p, tickers):
     return datos, p["close"].copy()
 
 
-def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=None):
+def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=None, noticias=None):
     ctx = [x for x in CONTEXTO if x in p["close"].columns]
     o, h, l, c, v = (p[k][tickers + [BENCH] + ctx] for k in ("open", "high", "low", "close", "volume"))
     ret1 = np.log(c / c.shift(1))
@@ -705,7 +801,7 @@ def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=Non
     global NF_PRECIO, GRUPOS
     NF_PRECIO, GRUPOS = F.shape[2], {}
     if fund is not None:
-        Ff, g = panel_fundamentales(fund, tickers, c.index, close_raw, insiders)
+        Ff, g = panel_fundamentales(fund, tickers, c.index, close_raw, insiders, noticias)
         F = np.concatenate([F, Ff], axis=2)
         GRUPOS = {nom: [NF_PRECIO + i for i in idx] for nom, idx in g.items()}
 
@@ -1128,7 +1224,8 @@ def main():
                     help="fila: una GRU por acción; bloque: la red ve todas las acciones a la vez")
     ap.add_argument("--universo", type=str.lower, choices=["sp500", "top100"], default="sp500",
                     help="sp500: todo el índice (Wikipedia); top100: lista corta")
-    ap.add_argument("--liquidas", type=int, default=150,
+    ap.add_argument("--sin-noticias", action="store_true", help="no usar la capa de noticias (FinBERT)")
+    ap.add_argument("--liquidas", type=int, default=0,
                     help="quedarse solo con las N acciones más líquidas (y de precio >= 10 USD); 0 = sin filtro")
     ap.add_argument("--frac", type=float, default=0.5,
                     help="fracción de días de entrenamiento usada por época en la red en bloque (acelera)")
@@ -1168,17 +1265,22 @@ def main():
         p = a_paneles(descargar_alpaca(args.years, args.cache, args.refresh, obtener_universo(args.universo)))
     p, tickers = limpiar(p)
     tickers = filtrar_liquidas(p, tickers, args.liquidas)
-    fund = close_raw = insiders = None
+    fund = close_raw = insiders = noticias = None
     if not args.sin_fundamentales and (args.demo in (None, "calidad")):
         if args.demo:
             fund, close_raw = fund_demo(p, tickers)
         else:
             fund = descargar_fundamentales(tickers, args.sec_cache, args.refresh)
             insiders = descargar_insiders(tickers, p["close"].index[0], "insiders_sec.csv", args.refresh)
+            if not args.sin_noticias:
+                try:
+                    noticias = descargar_noticias(tickers, p["close"].index[0], "noticias_tono.csv")
+                except Exception as e:  # noqa: BLE001
+                    print(f"Noticias: no se pudieron usar ({e}); esa capa queda fuera.")
             close_raw = a_paneles(descargar_alpaca(args.years, "barras_raw.csv", args.refresh, tickers,
                                                    raw=True))["close"]
     F, Y, R, spyR, fechas = construir(p, tickers, usar_rel=not args.sin_relaciones,
-                                      fund=fund, close_raw=close_raw, insiders=insiders)
+                                      fund=fund, close_raw=close_raw, insiders=insiders, noticias=noticias)
     T, N, H = Y.shape
     print(f"{N} acciones, {T} días ({fechas[0].date()} a {fechas[-1].date()}).")
 
@@ -1299,6 +1401,7 @@ def con_banda(w, w_new):
     meta = w_new[:N].sum()                       # lo que la red quiere invertido en acciones
     if acc.sum() > 1e-6:
         acc = acc * (meta / acc.sum())           # no dejar plata ociosa en SPY por la banda
+    acc = torch.clamp(acc, max=TOPE)             # el tope de 15% se respeta siempre
     return torch.cat([acc, (1.0 - acc.sum()).clamp(min=0.0).reshape(1)])
 
 
@@ -1314,6 +1417,7 @@ def banda_np(Wx, tr_list):
             acc = np.where(mover, obj[:N], w[:N])
             if acc.sum() > 1e-6:
                 acc = acc * (obj[:N].sum() / acc.sum())
+            acc = np.minimum(acc, TOPE)
             w = np.r_[acc, max(0.0, 1.0 - acc.sum())]
             W2[t] = w
     return W2
