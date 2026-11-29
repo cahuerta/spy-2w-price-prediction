@@ -89,6 +89,8 @@ OFFS = np.arange(-LOOKBACK + 1, 1)
 NF_PRECIO = None            # cuántas columnas de F son de precio/relaciones/contexto (el resto: fundamentales)
 GRUPOS = {}                 # filosofía -> columnas de F que lee (se llena en construir)
 GATES_LOG = []              # peso que la red le da a cada filosofía (se llena al predecir)
+CALIDAD = None              # [días, acciones] True si pasa el filtro de calidad de las filosofías
+PRED_RED = {}               # predicciones de la red grande por horizonte (para la tabla de mismos días)
 DEMO_Q = {}                 # calidad inventada de cada acción en los datos de prueba
 
 
@@ -680,6 +682,13 @@ def panel_fundamentales(datos, tickers, fechas, close_raw, insiders=None, notici
             cols["sent_21d"] = np.where(c21 > 0, s21 / np.maximum(c21, 1), np.nan)
             cols["sent_cambio"] = cols["sent_5d"] - cols["sent_21d"]
             cols["n_noticias"] = c21
+        # FILTRO DE CALIDAD (las filosofías como filtro, al estilo Graham/Buffett): pasan solo empresas
+        # con ganancias y caja positivas, y que no estén entre el 20% más endeudado ni el 20% más caro
+        def no_peor(x, q=0.2):
+            r = pd.DataFrame(np.where(np.isfinite(x), x, np.nan)).rank(axis=1, pct=True).values
+            return ~(r <= q)
+        global CALIDAD
+        CALIDAD = ((base["util"] > 0) & (base["fop"] > 0) & no_peor(cols["solidez"]) & no_peor(cols["r_util"]))
         nombres = list(cols)
         F = np.stack([pd.DataFrame(np.where(np.isfinite(cols[k]), cols[k], np.nan)).rank(axis=1, pct=True)
                       .values - 0.5 for k in nombres], axis=2)
@@ -1231,7 +1240,8 @@ def main():
     ap.add_argument("--universo", type=str.lower, choices=["sp500", "top100"], default="sp500",
                     help="sp500: todo el índice (Wikipedia); top100: lista corta")
     ap.add_argument("--sin-noticias", action="store_true", help="no usar la capa de noticias (FinBERT)")
-    ap.add_argument("--liquidas", type=int, default=0,
+    ap.add_argument("--sin-filtro", action="store_true", help="el gestor no usa el filtro de calidad")
+    ap.add_argument("--liquidas", type=int, default=150,
                     help="quedarse solo con las N acciones más líquidas (y de precio >= 10 USD); 0 = sin filtro")
     ap.add_argument("--frac", type=float, default=0.5,
                     help="fracción de días de entrenamiento usada por época en la red en bloque (acelera)")
@@ -1304,6 +1314,9 @@ def main():
             pasan_total += [(m, h, n) for h, n in ejecutar(m, args, F, Y, R, spyR, tr_list, gap)]
     if GRUPOS and not args.sin_gestor:
         S = np.mean([F[:, :, ix].mean(axis=2) for ix in GRUPOS.values()], axis=0)
+        if CALIDAD is not None:
+            pasa = CALIDAD[tr_list[0][0]:tr_list[-1][1] + 1].mean() * 100
+            print(f"\nFiltro de calidad: pasa en promedio el {pasa:.0f}% de las acciones en los períodos de prueba.")
         if gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers,
                                p["close"].reindex(fechas)[tickers].values):
             pasan_total.append(("gestor", 1, "gestor diario"))
@@ -1464,6 +1477,9 @@ def recorrer(net, Xn, S, M, R, spyR, t0, t1, w0, cost_bps, k=10):
 def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, precios):
     import torch
     T, N, nf = F.shape
+    S_sin = S.copy()
+    if CALIDAD is not None and not args.sin_filtro:
+        S = np.where(CALIDAD, S, S - 9.0)        # las que no pasan el filtro quedan al fondo
     M = np.zeros((T, N), dtype=bool)
     orden = np.argsort(-S, axis=1)
     for t in range(T):
@@ -1557,31 +1573,40 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
         extra = (np.concatenate(giros).mean() * 252, np.concatenate(nacc).mean(), np.concatenate(en_spy).mean())
         return sn, ss, ok, pos, len(por_tramo), extra
 
-    Wb = np.zeros((T, N + 1))
-    We = np.zeros((T, N + 1))
-    Ws = np.zeros((T, N + 1))
     sectores = [SECTOR_DE.get(t) for t in tickers]
-    for a, b in tr_list:
-        Wb[a:b + 1] = base_trimestral(S, a, b, args.k)[a:b + 1]
-        We[a:b + 1] = base_escalonada(S, a, b, args.k)[a:b + 1]
-        Ws[a:b + 1] = base_escalonada(S, a, b, args.k, sectores=sectores, max_sector=args.max_sector)[a:b + 1]
+    filas = {}
+
+    def llenar(nombre, fn):
+        Wx = np.zeros((T, N + 1))
+        for a, b in tr_list:
+            Wx[a:b + 1] = fn(a, b)[a:b + 1]
+        filas[nombre] = Wx
+
+    llenar("escalonada sin filtro", lambda a, b: base_escalonada(S_sin, a, b, args.k))
+    llenar("escalonada + filtro", lambda a, b: base_escalonada(S, a, b, args.k))
+    llenar(f"esc. máx {args.max_sector}/sector + filtro",
+           lambda a, b: base_escalonada(S, a, b, args.k, sectores=sectores, max_sector=args.max_sector))
+    llenar("trimestral sin filtro", lambda a, b: base_trimestral(S_sin, a, b, args.k))
+    for h in (21, 63):
+        if h in PRED_RED:
+            ph = np.nan_to_num(PRED_RED[h], nan=-9.0)
+            llenar(f"red grande {h}d", lambda a, b, ph=ph, h=h: base_escalonada(ph, a, b, args.k, cada=h))
     con_sector = sum(x is not None for x in sectores)
     print("\n" + "=" * 78)
     print("RESULTADO GESTOR DIARIO (mismos días para todos; costo real de cada operación)")
     print("=" * 78)
-    print(f"  {'':<24}{'neto/año':>10}{'Sharpe':>8}{'MaxDD':>8}{'tramos+':>9}  {'rota/año':>9}{'acciones':>9}{'en SPY':>7}")
+    print(f"  {'':<28}{'neto/año':>10}{'Sharpe':>8}{'MaxDD':>8}{'tramos+':>9}  {'rota/año':>9}{'acciones':>9}{'en SPY':>7}")
     res = {}
-    for nombre, Wx in (("gestor red", W), ("Todas juntas escalonada", We),
-                       (f"escalonada máx {args.max_sector}/sector", Ws), ("Todas juntas trimestral", Wb)):
+    for nombre, Wx in [("gestor red" + ("" if args.sin_filtro else " + filtro"), W)] + list(filas.items()):
         sn, ss, okx, pos, nt, (giro, nacc, enspy) = evaluar(Wx)
         res[nombre] = (sn, okx)
-        print(f"  {nombre:<24}{sn['ann'] * 100:>9.1f}%{sn['sharpe']:>8.2f}{sn['dd'] * 100:>7.1f}%{pos:>5}/{nt:<3}"
+        print(f"  {nombre:<28}{sn['ann'] * 100:>9.1f}%{sn['sharpe']:>8.2f}{sn['dd'] * 100:>7.1f}%{pos:>5}/{nt:<3}"
               f"  {giro * 100:>8.0f}%{nacc:>9.1f}{enspy * 100:>6.0f}%")
-    print(f"  {'SPY':<24}{ss['ann'] * 100:>9.1f}%{ss['sharpe']:>8.2f}")
+    print(f"  {'SPY':<28}{ss['ann'] * 100:>9.1f}%{ss['sharpe']:>8.2f}")
     print(f"  (sector conocido para {con_sector} de {N} acciones; sin sector no se limita)")
-    clave_base = f"escalonada máx {args.max_sector}/sector"
-    g, bse = res["gestor red"][0], res[clave_base][0]
-    ok = res["gestor red"][1] and g["sharpe"] > bse["sharpe"] + 0.05 and g["ann"] > bse["ann"] + 0.005
+    clave_base = f"esc. máx {args.max_sector}/sector + filtro"
+    g, bse = res[next(iter(res))][0], res[clave_base][0]
+    ok = res[next(iter(res))][1] and g["sharpe"] > bse["sharpe"] + 0.05 and g["ann"] > bse["ann"] + 0.005
     print(f"  Veredicto: la red {'GOBIERNA MEJOR' if ok else 'todavía NO mejora'} que la regla fija ({clave_base}) "
           f"(debe ganarle a SPY, y a la base por al menos 0,5 puntos de retorno y 0,05 de Sharpe).")
 
@@ -1657,6 +1682,9 @@ def ejecutar(modelo, args, F, Y, R, spyR, tr_list, gap):
     obj = args.objetivo if modelo == "bloque" else "ranking"
     print(f"Objetivo de entrenamiento: {'ganarle a SPY (portafolio)' if obj == 'portafolio' else 'ordenar acciones'}")
     pred = correr_walk_forward(F, Y, tr_list, gap, args.seeds, epocas, modelo, args.frac, obj)
+    if modelo == "bloque":
+        for hi, h in enumerate(HORIZONTES):
+            PRED_RED[h] = pred[:, :, hi]
 
     B = betas_rodantes(R, spyR)
     if GATES_LOG and GRUPOS:

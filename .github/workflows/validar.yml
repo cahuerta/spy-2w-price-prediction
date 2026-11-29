@@ -13,7 +13,7 @@ on:
         default: "5"
       liquidas:
         description: "Quedarse con las N acciones más líquidas del universo (0 = todas)"
-        default: "0"
+        default: "150"
       relaciones:
         description: "Usar variables de relación entre acciones (si / no), para comparar con y sin"
         default: "si"
@@ -21,8 +21,8 @@ on:
         description: "Usar cifras de la SEC y las capas de Buffett, Graham, Lynch, Kiyosaki y Musk (si / no)"
         default: "si"
       noticias:
-        description: "Usar la capa de noticias con FinBERT (si / no); la primera vez tarda más"
-        default: "si"
+        description: "Usar la capa de noticias con FinBERT (si / no); Alpaca solo tiene desde abr-2026"
+        default: "no"
       objetivo:
         description: "portafolio (la red aprende a ganarle a SPY) o ranking (ordenar acciones)"
         default: "portafolio"
