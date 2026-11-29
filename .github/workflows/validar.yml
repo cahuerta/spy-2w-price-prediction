@@ -50,7 +50,7 @@ jobs:
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install alpaca-py pandas numpy requests lxml transformers
       - name: Recuperar noticias ya calculadas
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: noticias_tono.csv
           key: noticias-${{ github.run_id }}
@@ -80,3 +80,9 @@ jobs:
         with:
           name: resultados
           path: resultados.txt
+      - name: Guardar noticias calculadas (aunque la corrida falle)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: noticias_tono.csv
+          key: noticias-${{ github.run_id }}

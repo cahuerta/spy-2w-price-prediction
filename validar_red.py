@@ -552,7 +552,10 @@ def descargar_noticias(tickers, desde, cache):
                 print(f"  {i}/{len(unicos)}", flush=True)
     df["tono"] = df["titular"].map(tono)
     df = pd.concat([previo, df[["sym", "fecha", "tono"]]], ignore_index=True)
+    df["fecha"] = pd.to_datetime(df["fecha"], errors="coerce")
+    df = df.dropna(subset=["fecha"])
     df.to_csv(cache, index=False)
+    print(f"Noticias: hay titulares desde {df['fecha'].min().date()} hasta {df['fecha'].max().date()}.")
     return df
 
 
@@ -661,7 +664,10 @@ def panel_fundamentales(datos, tickers, fechas, close_raw, insiders=None, notici
         if noticias is not None and len(noticias):
             suma, cnt = np.zeros((T, N)), np.zeros((T, N))
             col = {t.upper(): j for j, t in enumerate(tickers)}
-            nn = noticias[noticias["sym"].isin(col)]
+            nn = noticias[noticias["sym"].isin(col)].copy()
+            nn["fecha"] = pd.to_datetime(nn["fecha"], errors="coerce")
+            nn["tono"] = pd.to_numeric(nn["tono"], errors="coerce")
+            nn = nn.dropna(subset=["fecha", "tono"])
             # una noticia se usa desde el día hábil SIGUIENTE a su publicación
             pos = fechas.searchsorted((nn["fecha"].dt.normalize()).values, side="right")
             ok = pos < T
