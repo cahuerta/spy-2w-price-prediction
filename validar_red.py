@@ -91,6 +91,8 @@ GRUPOS = {}                 # filosofía -> columnas de F que lee (se llena en c
 GATES_LOG = []              # peso que la red le da a cada filosofía (se llena al predecir)
 CALIDAD = None              # [días, acciones] True si pasa el filtro de calidad de las filosofías
 PRED_RED = {}               # predicciones de la red grande por horizonte (para la tabla de mismos días)
+SPY_FWD = None              # [días, horizontes] retorno futuro de SPY (para el objetivo 'alfa')
+BETA_T = None               # [días, acciones] beta de cada acción con datos hasta ese día
 DEMO_Q = {}                 # calidad inventada de cada acción en los datos de prueba
 
 
@@ -835,6 +837,11 @@ def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=Non
     R[1:] = op[1:] / op[:-1] - 1.0
     spyR = np.zeros(T)
     spyR[1:] = spy_op[1:] / spy_op[:-1] - 1.0
+    global SPY_FWD, BETA_T
+    SPY_FWD = np.full((T, len(HORIZONTES)), np.nan)
+    for hi, hz in enumerate(HORIZONTES):
+        SPY_FWD[: T - 1 - hz, hi] = spy_op[1 + hz:T] / spy_op[1:T - hz] - 1.0
+    BETA_T = betas_rodantes(R, spyR)
     return F, Y, R, spyR, c.index
 
 
@@ -1001,7 +1008,7 @@ def entrenar_bloque(Fn, Ys, dias_tr, dias_va, seed, epochs, batch_dias=8, pacien
     net = crear_red_bloque(Fn.shape[2], Ys.shape[2], n_precio=NF_PRECIO, grupos=GRUPOS)
     opt = torch.optim.AdamW(net.parameters(), lr=LR, weight_decay=1e-3)
     lossf = nn.HuberLoss(delta=1.0)
-    if objetivo == "portafolio":
+    if objetivo in ("portafolio", "alfa"):
         lossf = perdida_portafolio
         batch_dias, frac = 24, 1.0                  # hacen falta varios días para medir variabilidad
     mejor, estado, malas, ep_mejor = np.inf, None, 0, 0
@@ -1018,7 +1025,7 @@ def entrenar_bloque(Fn, Ys, dias_tr, dias_va, seed, epochs, batch_dias=8, pacien
         net.eval()
         tot = 0.0
         with torch.no_grad():
-            paso = len(dias_va) if objetivo == "portafolio" else 16
+            paso = len(dias_va) if objetivo in ("portafolio", "alfa") else 16
             for i in range(0, len(dias_va), paso):
                 d = dias_va[i:i + paso]
                 tot += lossf(net(lote_bloque(Fn, d)), torch.from_numpy(Ys[d])).item() * len(d)
@@ -1102,6 +1109,11 @@ def correr_walk_forward(F, Y, tr_list, gap, seeds, epochs, modelo="fila", frac=1
         if modelo == "bloque" and objetivo == "portafolio":
             # retorno real por sobre SPY (no el puntaje ordenado): es lo que se quiere ganar
             Yp = np.where(np.isfinite(Ys), np.clip(np.nan_to_num(Y), -0.5, 0.5), np.nan).astype(np.float32)
+        elif modelo == "bloque" and objetivo == "alfa":
+            # ganancia por ELEGIR BIEN: lo que rindió cada acción menos lo que 'debía' rendir por su
+            # beta (riesgo de mercado). Comprar acciones de beta alto en un mercado que sube ya no suma.
+            ya = Y + (1.0 - BETA_T)[:, :, None] * SPY_FWD[:, None, :]
+            Yp = np.where(np.isfinite(Ys), np.clip(np.nan_to_num(ya), -0.5, 0.5), np.nan).astype(np.float32)
         else:
             Yp = Ys
 
@@ -1247,7 +1259,7 @@ def main():
                     help="fracción de días de entrenamiento usada por época en la red en bloque (acelera)")
     ap.add_argument("--sin-relaciones", action="store_true",
                     help="no usar las variables de relación entre acciones (para comparar con y sin)")
-    ap.add_argument("--objetivo", type=str.lower, choices=["portafolio", "ranking"], default="portafolio",
+    ap.add_argument("--objetivo", type=str.lower, choices=["alfa", "portafolio", "ranking"], default="alfa",
                     help="portafolio: la red aprende a ganarle a SPY directamente; ranking: a ordenar acciones")
     ap.add_argument("--sin-gestor", action="store_true", help="no correr el gestor diario")
     ap.add_argument("--solo-gestor", action="store_true", help="correr solo el gestor diario (más rápido)")
@@ -1570,7 +1582,9 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
             en_spy.append(w[:, N])
         sn, ss = estadisticas(np.concatenate(netos)), estadisticas(np.concatenate(spys))
         ok, pos = veredicto(por_tramo, sn, ss)
-        extra = (np.concatenate(giros).mean() * 252, np.concatenate(nacc).mean(), np.concatenate(en_spy).mean())
+        nt_, sp_ = np.concatenate(netos), np.concatenate(spys)
+        extra = (np.concatenate(giros).mean() * 252, np.concatenate(nacc).mean(), np.concatenate(en_spy).mean(),
+                 float(np.cov(nt_, sp_)[0, 1] / np.var(sp_, ddof=1)))
         return sn, ss, ok, pos, len(por_tramo), extra
 
     sectores = [SECTOR_DE.get(t) for t in tickers]
@@ -1595,13 +1609,13 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
     print("\n" + "=" * 78)
     print("RESULTADO GESTOR DIARIO (mismos días para todos; costo real de cada operación)")
     print("=" * 78)
-    print(f"  {'':<28}{'neto/año':>10}{'Sharpe':>8}{'MaxDD':>8}{'tramos+':>9}  {'rota/año':>9}{'acciones':>9}{'en SPY':>7}")
+    print(f"  {'':<28}{'neto/año':>10}{'Sharpe':>8}{'MaxDD':>8}{'tramos+':>9}  {'rota/año':>9}{'acciones':>9}{'en SPY':>7}{'beta':>6}")
     res = {}
     for nombre, Wx in [("gestor red" + ("" if args.sin_filtro else " + filtro"), W)] + list(filas.items()):
-        sn, ss, okx, pos, nt, (giro, nacc, enspy) = evaluar(Wx)
+        sn, ss, okx, pos, nt, (giro, nacc, enspy, bta) = evaluar(Wx)
         res[nombre] = (sn, okx)
         print(f"  {nombre:<28}{sn['ann'] * 100:>9.1f}%{sn['sharpe']:>8.2f}{sn['dd'] * 100:>7.1f}%{pos:>5}/{nt:<3}"
-              f"  {giro * 100:>8.0f}%{nacc:>9.1f}{enspy * 100:>6.0f}%")
+              f"  {giro * 100:>8.0f}%{nacc:>9.1f}{enspy * 100:>6.0f}%{bta:>6.2f}")
     print(f"  {'SPY':<28}{ss['ann'] * 100:>9.1f}%{ss['sharpe']:>8.2f}")
     print(f"  (sector conocido para {con_sector} de {N} acciones; sin sector no se limita)")
     clave_base = f"esc. máx {args.max_sector}/sector + filtro"
@@ -1680,7 +1694,9 @@ def ejecutar(modelo, args, F, Y, R, spyR, tr_list, gap):
     epocas = args.epochs or (60 if modelo == "bloque" else 20)
     print(f"\nEntrenando modelo {modelo}...", flush=True)
     obj = args.objetivo if modelo == "bloque" else "ranking"
-    print(f"Objetivo de entrenamiento: {'ganarle a SPY (portafolio)' if obj == 'portafolio' else 'ordenar acciones'}")
+    print("Objetivo de entrenamiento: " + {"portafolio": "ganarle a SPY (portafolio)",
+                                           "alfa": "ganarle a SPY descontando el riesgo (beta) de lo que elige"}
+          .get(obj, "ordenar acciones"))
     pred = correr_walk_forward(F, Y, tr_list, gap, args.seeds, epocas, modelo, args.frac, obj)
     if modelo == "bloque":
         for hi, h in enumerate(HORIZONTES):
