@@ -24,8 +24,8 @@ on:
         description: "Usar la capa de noticias con FinBERT (si / no); Alpaca solo tiene desde abr-2026"
         default: "no"
       objetivo:
-        description: "alfa (ganarle a SPY sin tomar más riesgo), portafolio (ganarle a SPY a secas) o ranking"
-        default: "alfa"
+        description: "portafolio (ganarle a SPY), alfa (ganarle sin tomar más riesgo) o ranking"
+        default: "portafolio"
       solo_gestor:
         description: "si = correr solo el gestor diario (más rápido); no = todo"
         default: "no"

@@ -1388,7 +1388,7 @@ def main():
                     help="fracción de días de entrenamiento usada por época en la red en bloque (acelera)")
     ap.add_argument("--sin-relaciones", action="store_true",
                     help="no usar las variables de relación entre acciones (para comparar con y sin)")
-    ap.add_argument("--objetivo", type=str.lower, choices=["alfa", "portafolio", "ranking"], default="alfa",
+    ap.add_argument("--objetivo", type=str.lower, choices=["alfa", "portafolio", "ranking"], default="portafolio",
                     help="portafolio: la red aprende a ganarle a SPY directamente; ranking: a ordenar acciones")
     ap.add_argument("--sin-gestor", action="store_true", help="no correr el gestor diario")
     ap.add_argument("--solo-gestor", action="store_true", help="correr solo el gestor diario (más rápido)")
