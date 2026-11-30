@@ -1253,7 +1253,7 @@ def main():
                     help="sp500: todo el índice (Wikipedia); top100: lista corta")
     ap.add_argument("--sin-noticias", action="store_true", help="no usar la capa de noticias (FinBERT)")
     ap.add_argument("--sin-filtro", action="store_true", help="el gestor no usa el filtro de calidad")
-    ap.add_argument("--liquidas", type=int, default=150,
+    ap.add_argument("--liquidas", type=int, default=0,
                     help="quedarse solo con las N acciones más líquidas (y de precio >= 10 USD); 0 = sin filtro")
     ap.add_argument("--frac", type=float, default=0.5,
                     help="fracción de días de entrenamiento usada por época en la red en bloque (acelera)")

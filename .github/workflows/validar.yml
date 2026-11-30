@@ -12,8 +12,8 @@ on:
         description: "Redes por tramo (más = más lento y más estable)"
         default: "5"
       liquidas:
-        description: "Quedarse con las N acciones más líquidas del universo (0 = todas)"
-        default: "150"
+        description: "Quedarse con las N acciones más líquidas (0 = todas; el filtro es de las filosofías)"
+        default: "0"
       relaciones:
         description: "Usar variables de relación entre acciones (si / no), para comparar con y sin"
         default: "si"
