@@ -5,8 +5,8 @@ on:
   workflow_dispatch:
     inputs:
       universo:
-        description: "sp500 (todo el índice) o top100 (más rápido)"
-        default: "sp500"
+        description: "sp1500 (S&P 500+400+600 y Nasdaq-100), sp500 o top100"
+        default: "sp1500"
         # (mayúsculas o minúsculas, da igual)
       semillas:
         description: "Redes por tramo (más = más lento y más estable)"

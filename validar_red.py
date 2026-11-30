@@ -89,7 +89,12 @@ OFFS = np.arange(-LOOKBACK + 1, 1)
 NF_PRECIO = None            # cuántas columnas de F son de precio/relaciones/contexto (el resto: fundamentales)
 GRUPOS = {}                 # filosofía -> columnas de F que lee (se llena en construir)
 GATES_LOG = []              # peso que la red le da a cada filosofía (se llena al predecir)
-CALIDAD = None              # [días, acciones] True si pasa el filtro de calidad de las filosofías
+CALIDAD = None              # [días, acciones] carril calidad (filosofías + Piotroski)
+CRECIMIENTO = None          # [días, acciones] carril crecimiento (emergentes que crecen rápido)
+AL_DIA = None               # [días, acciones] tiene informe a la SEC de los últimos ~13 meses
+PRECIO_OK = None            # [días, acciones] precio de al menos 5 USD
+FILTRO = None               # [días, acciones] pasa TODOS los filtros (lo que puede elegir la red)
+EXPO = None                 # [días] cuánto invertir según el filtro de mercado (1 = todo, 0.25 = poco)
 PRED_RED = {}               # predicciones de la red grande por horizonte (para la tabla de mismos días)
 SPY_FWD = None              # [días, horizontes] retorno futuro de SPY (para el objetivo 'alfa')
 BETA_T = None               # [días, acciones] beta de cada acción con datos hasta ese día
@@ -99,9 +104,53 @@ DEMO_Q = {}                 # calidad inventada de cada acción en los datos de 
 # ----------------------------------------------------------------------------
 # DATOS
 # ----------------------------------------------------------------------------
+PAGINAS = {
+    "S&P 500": "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies",
+    "S&P 400": "https://en.wikipedia.org/wiki/List_of_S%26P_400_companies",
+    "S&P 600": "https://en.wikipedia.org/wiki/List_of_S%26P_600_companies",
+    "Nasdaq-100": "https://en.wikipedia.org/wiki/Nasdaq-100",
+}
+
+
+def leer_indice(nombre):
+    """Lee de Wikipedia los símbolos (y su sector) de un índice."""
+    import io
+    import requests
+    r = requests.get(PAGINAS[nombre], headers={"User-Agent": "validar_red/1.0"}, timeout=30)
+    r.raise_for_status()
+    for t in pd.read_html(io.StringIO(r.text)):
+        col = next((c for c in t.columns if str(c).strip() in ("Symbol", "Ticker")), None)
+        if col is None or len(t) < 50:
+            continue
+        syms = [str(x).strip().replace("-", ".") for x in t[col]]
+        sec = next((c for c in t.columns if "GICS Sector" in str(c) or str(c).strip() == "Sector"), None)
+        if sec is not None:
+            for sym, se in zip(syms, t[sec]):
+                if se in SECTOR_ETF and sym not in SECTOR_DE:
+                    SECTOR_DE[sym] = SECTOR_ETF[se]
+        return syms
+    raise ValueError("no encontré la tabla de símbolos")
+
+
 def obtener_universo(modo):
-    """S&P 500 actual desde Wikipedia (con su sector). Si falla, usa la lista corta."""
+    """sp1500: S&P 500 + S&P 400 + S&P 600 + Nasdaq-100 (las extranjeras quedan fuera solas, porque
+    no entregan informes 10-K/10-Q a la SEC y no pasan los filtros). sp500: solo el S&P 500."""
     if modo == "top100":
+        return list(UNIVERSO)
+    if modo == "sp1500":
+        todos = []
+        for nombre in PAGINAS:
+            try:
+                syms = leer_indice(nombre)
+                print(f"{nombre} cargado de Wikipedia: {len(syms)} símbolos.")
+                todos += syms
+            except Exception as e:  # noqa: BLE001
+                print(f"No pude leer {nombre} ({e}).")
+        if todos:
+            todos = list(dict.fromkeys(todos))
+            print(f"Universo: {len(todos)} empresas en total.")
+            return todos
+        print("No pude leer ningún índice; uso la lista corta.")
         return list(UNIVERSO)
     try:
         import io
@@ -317,6 +366,8 @@ HECHOS_FLUJO = {   # cifras de un año completo (informe 10-K)
 HECHOS_SALDO = {   # foto del balance en una fecha
     "pat": ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"],
     "act": ["Assets"],
+    "efec": ["CashAndCashEquivalentsAtCarryingValue",
+             "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"],
 }
 GRUPO_NOTICIAS = ["sent_5d", "sent_21d", "sent_cambio", "n_noticias"]
 
@@ -586,7 +637,7 @@ def panel_fundamentales(datos, tickers, fechas, close_raw, insiders=None, notici
     T, N = len(fechas), len(tickers)
     base = {k: np.full((T, N), np.nan) for k in
             ["ing", "ing_p", "util", "util_p", "op", "fop", "capex", "idi", "div", "pat", "act", "acc", "estab",
-             "ing_ant", "util_ant", "pub_ord"]}
+             "ing_ant", "util_ant", "pub_ord", "efec", "act_p", "pat_p", "acc_p", "op_p"]}
     con_datos = 0
     for j, tk in enumerate(tickers):
         d = datos.get(tk)
@@ -607,8 +658,17 @@ def panel_fundamentales(datos, tickers, fechas, close_raw, insiders=None, notici
         # fecha del último informe publicado (para saber qué tan reciente es la sorpresa)
         base["pub_ord"][:, j], _ = serie_pit([(f[0], f[1], pd.Timestamp(f[1]).toordinal())
                                               for f in d.get("util", [])], fechas)
-        for k in ("op", "fop", "capex", "idi", "div", "pat", "act", "acc"):
+        for k in ("op", "fop", "capex", "idi", "div", "pat", "act", "acc", "efec"):
             base[k][:, j], _ = serie_pit(d.get(k, []), fechas)
+        for k in ("act", "pat", "acc", "op"):          # el mismo dato hace un año (para Piotroski)
+            filas_k = d.get(k, [])
+            por_fin = {pd.Timestamp(f[0]): f[2] for f in filas_k}
+            atras = []
+            for fin, pub, _v in filas_k:
+                prev = [v for ff, v in por_fin.items() if abs((pd.Timestamp(fin) - ff).days - 365) <= 30]
+                if prev:
+                    atras.append((fin, pub, prev[0]))
+            base[k + "_p"][:, j], _ = serie_pit(atras, fechas)
         act_fin = {f[0]: f[2] for f in d.get("act", [])}
         roa = [(f[0], f[1], f[2] / act_fin[f[0]]) for f in d.get("util", []) if act_fin.get(f[0])]
         est = [(roa[i][0], roa[i][1], float(np.std([x[2] for x in roa[max(0, i - 4):i + 1]])))
@@ -689,8 +749,30 @@ def panel_fundamentales(datos, tickers, fechas, close_raw, insiders=None, notici
         def no_peor(x, q=0.2):
             r = pd.DataFrame(np.where(np.isfinite(x), x, np.nan)).rank(axis=1, pct=True).values
             return ~(r <= q)
-        global CALIDAD
-        CALIDAD = ((base["util"] > 0) & (base["fop"] > 0) & no_peor(cols["solidez"]) & no_peor(cols["r_util"]))
+        global CALIDAD, CRECIMIENTO, AL_DIA, PRECIO_OK
+        # Piotroski (8 de sus 9 preguntas; la del capital de trabajo no está en estos datos)
+        actp = np.where(base["act_p"] > 0, base["act_p"], np.nan)
+        act_ = np.where(base["act"] > 0, base["act"], np.nan)
+        ingp = np.where(base["ing_p"] > 0, base["ing_p"], np.nan)
+        señales = [
+            base["util"] / act_ > 0,                                        # gana plata
+            base["fop"] > 0,                                                # genera caja
+            base["util"] / act_ > base["util_p"] / actp,                    # gana más que hace un año
+            base["fop"] > base["util"],                                     # la ganancia es caja, no contable
+            (act_ - base["pat"]) / act_ < (actp - base["pat_p"]) / actp,    # menos deuda que hace un año
+            base["acc"] <= base["acc_p"] * 1.02,                            # no emitió acciones nuevas
+            base["op"] / ing > base["op_p"] / ingp,                         # mejor margen
+            ing / act_ > ingp / actp,                                       # usa mejor sus activos
+        ]
+        piotroski = np.sum([np.nan_to_num(x.astype(float)) for x in señales], axis=0)
+        CALIDAD = ((base["util"] > 0) & (base["fop"] > 0) & no_peor(cols["solidez"]) & no_peor(cols["r_util"])
+                   & (piotroski >= 4))
+        # carril crecimiento: ventas +20% al año y caja para aguantar si todavía pierde plata
+        caja_ok = (base["fop"] > 0) | (np.nan_to_num(base["efec"]) > 1.5 * np.nan_to_num(-base["fop"]))
+        CRECIMIENTO = (np.nan_to_num(crec_ing) > 0.20) & caja_ok
+        dias_inf = np.array([f.toordinal() for f in fechas])[:, None] - base["pub_ord"]
+        AL_DIA = np.nan_to_num(dias_inf, nan=9999) <= 400
+        PRECIO_OK = np.nan_to_num(cr) >= 5.0
         nombres = list(cols)
         F = np.stack([pd.DataFrame(np.where(np.isfinite(cols[k]), cols[k], np.nan)).rank(axis=1, pct=True)
                       .values - 0.5 for k in nombres], axis=2)
@@ -842,6 +924,32 @@ def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=Non
     for hi, hz in enumerate(HORIZONTES):
         SPY_FWD[: T - 1 - hz, hi] = spy_op[1 + hz:T] / spy_op[1:T - hz] - 1.0
     BETA_T = betas_rodantes(R, spyR)
+
+    global FILTRO, EXPO
+    # tendencia por acción: no comprar las que van bajo su promedio de 200 días
+    tendencia = (c[tickers] >= c[tickers].rolling(200, min_periods=120).mean()).values
+    if CALIDAD is not None:
+        FILTRO = PRECIO_OK & AL_DIA & tendencia & (CALIDAD | CRECIMIENTO)
+    # filtro de mercado: SPY bajo su promedio de 200 días o volatilidad alta -> invertir menos
+    spy_c = c[BENCH]
+    bajo = (spy_c < spy_c.rolling(200, min_periods=120).mean()).values
+    if "VIXY" in c.columns:
+        vx = c["VIXY"]
+        alto = (vx > vx.rolling(252, min_periods=120).quantile(0.8)).values
+    else:
+        alto = np.zeros(T, dtype=bool)
+    crudo = np.clip(1.0 - 0.5 * bajo - 0.25 * alto, 0.25, 1.0)
+    # solo se cambia la exposición si la señal nueva se mantiene 5 días seguidos (evita ir y venir)
+    EXPO = crudo.copy()
+    actual, racha = crudo[0], 0
+    for t in range(T):
+        if crudo[t] != actual:
+            racha += 1
+            if racha >= 5:
+                actual, racha = crudo[t], 0
+        else:
+            racha = 0
+        EXPO[t] = actual
     return F, Y, R, spyR, c.index
 
 
@@ -1117,6 +1225,27 @@ def correr_walk_forward(F, Y, tr_list, gap, seeds, epochs, modelo="fila", frac=1
         else:
             Yp = Ys
 
+        if modelo == "bloque" and FILTRO is not None and FILTRO[t_fin].sum() >= 30:
+            # solo las acciones que pasan los filtros el último día de entrenamiento (sin mirar adelante)
+            sel = np.where(FILTRO[t_fin])[0]
+            print(f"  tramo {k}: {len(sel)} de {N} acciones pasan los filtros", flush=True)
+            Fs, Yps, Yss = Fn[:, sel], Yp[:, sel], Ys[:, sel]
+            dias_tr = np.arange(t_ini, fit_fin + 1)
+            dias_tr = dias_tr[np.isfinite(Yss[dias_tr]).all(axis=(1, 2))]
+            dias_va = np.arange(v_ini, t_fin + 1)
+            dias_va = dias_va[np.isfinite(Yss[dias_va]).all(axis=(1, 2))]
+            dias_te = np.arange(a, b + 1)
+            acum_b = np.zeros((len(dias_te), len(sel), H))
+            for s in range(seeds):
+                t0 = time.time()
+                net, ep, vl = entrenar_bloque(np.ascontiguousarray(Fs), np.ascontiguousarray(Yps), dias_tr, dias_va,
+                                              seed=s, epochs=epochs, frac=frac, objetivo=objetivo)
+                acum_b += predecir_bloque(net, np.ascontiguousarray(Fs), dias_te)
+                print(f"  tramo {k}/{len(tr_list)} semilla {s}: {len(dias_tr)} días de entrenamiento, "
+                      f"mejor época {ep}, pérdida val {vl:.4f}, {time.time() - t0:.0f}s", flush=True)
+            pred[a:b + 1][:, sel] = acum_b / seeds
+            continue
+
         if modelo == "bloque":
             dias_tr = np.arange(t_ini, fit_fin + 1)
             dias_tr = dias_tr[np.isfinite(Ys[dias_tr]).all(axis=(1, 2))]
@@ -1249,7 +1378,7 @@ def main():
                     help="usar datos inventados para probar el sistema")
     ap.add_argument("--modelo", type=str.lower, choices=["fila", "bloque", "ambos"], default="bloque",
                     help="fila: una GRU por acción; bloque: la red ve todas las acciones a la vez")
-    ap.add_argument("--universo", type=str.lower, choices=["sp500", "top100"], default="sp500",
+    ap.add_argument("--universo", type=str.lower, choices=["sp1500", "sp500", "top100"], default="sp1500",
                     help="sp500: todo el índice (Wikipedia); top100: lista corta")
     ap.add_argument("--sin-noticias", action="store_true", help="no usar la capa de noticias (FinBERT)")
     ap.add_argument("--sin-filtro", action="store_true", help="el gestor no usa el filtro de calidad")
@@ -1326,9 +1455,15 @@ def main():
             pasan_total += [(m, h, n) for h, n in ejecutar(m, args, F, Y, R, spyR, tr_list, gap)]
     if GRUPOS and not args.sin_gestor:
         S = np.mean([F[:, :, ix].mean(axis=2) for ix in GRUPOS.values()], axis=0)
-        if CALIDAD is not None:
-            pasa = CALIDAD[tr_list[0][0]:tr_list[-1][1] + 1].mean() * 100
-            print(f"\nFiltro de calidad: pasa en promedio el {pasa:.0f}% de las acciones en los períodos de prueba.")
+        if FILTRO is not None:
+            rg = slice(tr_list[0][0], tr_list[-1][1] + 1)
+            print("\nFiltros (promedio en los períodos de prueba, % de las acciones que pasa cada uno):")
+            for nom, m in (("precio >= 5 USD", PRECIO_OK), ("informe SEC al día", AL_DIA), ("calidad + Piotroski", CALIDAD),
+                           ("crecimiento", CRECIMIENTO), ("calidad o crecimiento", CALIDAD | CRECIMIENTO),
+                           ("TODOS (incluye tendencia)", FILTRO)):
+                print(f"  {nom:<28}{m[rg].mean() * 100:5.0f}%")
+            print(f"  filtro de mercado: invertido en promedio {EXPO[rg].mean() * 100:.0f}% "
+                  f"(días con exposición reducida: {(EXPO[rg] < 1).mean() * 100:.0f}%)")
         if gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers,
                                p["close"].reindex(fechas)[tickers].values):
             pasan_total.append(("gestor", 1, "gestor diario"))
@@ -1490,8 +1625,8 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
     import torch
     T, N, nf = F.shape
     S_sin = S.copy()
-    if CALIDAD is not None and not args.sin_filtro:
-        S = np.where(CALIDAD, S, S - 9.0)        # las que no pasan el filtro quedan al fondo
+    if FILTRO is not None and not args.sin_filtro:
+        S = np.where(FILTRO, S, S - 9.0)         # las que no pasan los filtros quedan al fondo
     M = np.zeros((T, N), dtype=bool)
     orden = np.argsort(-S, axis=1)
     for t in range(T):
@@ -1605,18 +1740,24 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
         if h in PRED_RED:
             ph = np.nan_to_num(PRED_RED[h], nan=-9.0)
             llenar(f"red grande {h}d", lambda a, b, ph=ph, h=h: base_escalonada(ph, a, b, args.k, cada=h))
+    if EXPO is not None:                        # las mismas, invirtiendo menos cuando el mercado está mal
+        for nom in [n for n in filas if n.startswith(("escalonada + filtro", "red grande"))]:
+            filas[nom + " + mercado"] = filas[nom] * EXPO[:, None]
     con_sector = sum(x is not None for x in sectores)
     print("\n" + "=" * 78)
     print("RESULTADO GESTOR DIARIO (mismos días para todos; costo real de cada operación)")
     print("=" * 78)
-    print(f"  {'':<28}{'neto/año':>10}{'Sharpe':>8}{'MaxDD':>8}{'tramos+':>9}  {'rota/año':>9}{'acciones':>9}{'en SPY':>7}{'beta':>6}")
+    print(f"  {'':<32}{'neto/año':>10}{'Sharpe':>8}{'MaxDD':>8}{'tramos+':>9}  {'rota/año':>9}{'acciones':>9}{'en SPY':>7}{'beta':>6}")
     res = {}
-    for nombre, Wx in [("gestor red" + ("" if args.sin_filtro else " + filtro"), W)] + list(filas.items()):
+    filas_g = [("gestor red" + ("" if args.sin_filtro else " + filtro"), W)]
+    if EXPO is not None:
+        filas_g.append(("gestor + mercado", W * EXPO[:, None]))
+    for nombre, Wx in filas_g + list(filas.items()):
         sn, ss, okx, pos, nt, (giro, nacc, enspy, bta) = evaluar(Wx)
         res[nombre] = (sn, okx)
-        print(f"  {nombre:<28}{sn['ann'] * 100:>9.1f}%{sn['sharpe']:>8.2f}{sn['dd'] * 100:>7.1f}%{pos:>5}/{nt:<3}"
+        print(f"  {nombre:<32}{sn['ann'] * 100:>9.1f}%{sn['sharpe']:>8.2f}{sn['dd'] * 100:>7.1f}%{pos:>5}/{nt:<3}"
               f"  {giro * 100:>8.0f}%{nacc:>9.1f}{enspy * 100:>6.0f}%{bta:>6.2f}")
-    print(f"  {'SPY':<28}{ss['ann'] * 100:>9.1f}%{ss['sharpe']:>8.2f}")
+    print(f"  {'SPY':<32}{ss['ann'] * 100:>9.1f}%{ss['sharpe']:>8.2f}")
     print(f"  (sector conocido para {con_sector} de {N} acciones; sin sector no se limita)")
     clave_base = f"esc. máx {args.max_sector}/sector + filtro"
     g, bse = res[next(iter(res))][0], res[clave_base][0]
