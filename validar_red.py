@@ -1243,7 +1243,9 @@ def correr_walk_forward(F, Y, tr_list, gap, seeds, epochs, modelo="fila", frac=1
                 acum_b += predecir_bloque(net, np.ascontiguousarray(Fs), dias_te)
                 print(f"  tramo {k}/{len(tr_list)} semilla {s}: {len(dias_tr)} días de entrenamiento, "
                       f"mejor época {ep}, pérdida val {vl:.4f}, {time.time() - t0:.0f}s", flush=True)
-            pred[a:b + 1][:, sel] = acum_b / seeds
+            bloque_p = np.full((b - a + 1, N, H), -1e3)    # las que no pasan los filtros: al fondo
+            bloque_p[:, sel] = acum_b / seeds
+            pred[a:b + 1] = bloque_p
             continue
 
         if modelo == "bloque":
