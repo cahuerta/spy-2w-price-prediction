@@ -1,0 +1,46 @@
+name: Entrenar red (producción)
+
+on:
+  schedule:
+    - cron: "17 13 * * 6"     # cada sábado (~10:17 Chile): reentrena con los datos de la semana
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  entrenar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install alpaca-py pandas numpy requests lxml
+      - name: Entrenar la red grande con todos los datos
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+        run: |
+          set -o pipefail
+          python -u validar_red.py --produccion --sin-noticias 2>&1 | tee salida.txt
+      - name: Guardar el modelo en la rama 'modelo'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir /tmp/m && cp modelo_red.pt /tmp/m/ && cd /tmp/m
+          git init -q && git checkout -q -b modelo
+          git config user.name "github-actions" && git config user.email "github-actions@users.noreply.github.com"
+          git add modelo_red.pt && git commit -qm "modelo $(date -u +%F)"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" modelo
+      - name: Resumen
+        if: always()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 30 salida.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

@@ -934,17 +934,21 @@ def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=Non
     tendencia = (c[tickers] >= c[tickers].rolling(200, min_periods=120).mean()).values
     if CALIDAD is not None:
         FILTRO = PRECIO_OK & AL_DIA & tendencia & (CALIDAD | CRECIMIENTO)
-    # filtro de mercado: SPY bajo su promedio de 200 días o volatilidad alta -> invertir menos
-    spy_c = c[BENCH]
+    EXPO = exposicion(c[BENCH], c["VIXY"] if "VIXY" in c.columns else None)
+    return F, Y, R, spyR, c.index
+
+
+def exposicion(spy_c, vx=None):
+    """Filtro de mercado: SPY bajo su promedio de 200 días (-50%) o volatilidad alta (-25%) -> invertir
+    menos (mínimo 25%). Solo cambia si la señal nueva se mantiene 5 días seguidos (evita ir y venir)."""
+    T = len(spy_c)
     bajo = (spy_c < spy_c.rolling(200, min_periods=120).mean()).values
-    if "VIXY" in c.columns:
-        vx = c["VIXY"]
+    if vx is not None:
         alto = (vx > vx.rolling(252, min_periods=120).quantile(0.8)).values
     else:
         alto = np.zeros(T, dtype=bool)
     crudo = np.clip(1.0 - 0.5 * bajo - 0.25 * alto, 0.25, 1.0)
-    # solo se cambia la exposición si la señal nueva se mantiene 5 días seguidos (evita ir y venir)
-    EXPO = crudo.copy()
+    expo = crudo.copy()
     actual, racha = crudo[0], 0
     for t in range(T):
         if crudo[t] != actual:
@@ -953,8 +957,8 @@ def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=Non
                 actual, racha = crudo[t], 0
         else:
             racha = 0
-        EXPO[t] = actual
-    return F, Y, R, spyR, c.index
+        expo[t] = actual
+    return expo
 
 
 # ----------------------------------------------------------------------------
@@ -1388,8 +1392,7 @@ def veredicto(por_tramo, st_neto, st_spy):
 # ----------------------------------------------------------------------------
 # PRINCIPAL
 # ----------------------------------------------------------------------------
-def main():
-    global HORIZONTES
+def crear_parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--demo", choices=["ruido", "senal", "cruzada", "calidad"],
                     help="usar datos inventados para probar el sistema")
@@ -1427,13 +1430,19 @@ def main():
                     help="máximo de épocas por red (por defecto 20 en fila, 60 en bloque)")
     ap.add_argument("--cache", default="barras_diarias.csv")
     ap.add_argument("--refresh", action="store_true", help="volver a descargar aunque exista el archivo guardado")
-    args = ap.parse_args()
+    ap.add_argument("--produccion", action="store_true",
+                    help="entrenar la red grande con todo el historial y guardarla en modelo_red.pt (para operar)")
+    ap.add_argument("--con-carriles", action="store_true", help="entrenar además las dos redes por carril")
+    return ap
 
+
+def preparar(args):
+    """Baja y arma todos los datos (precios, SEC, compras de ejecutivos, filtros)."""
+    global HORIZONTES, CARRILES_OFF
     import torch
     torch.set_num_threads(os.cpu_count() or 1)
     HORIZONTES = tuple(int(x) for x in args.horizontes.split(","))
-    global CARRILES_OFF
-    CARRILES_OFF = args.sin_carriles
+    CARRILES_OFF = not args.con_carriles
 
     if args.demo:
         print(f"MODO PRUEBA con datos inventados ({args.demo}).")
@@ -1458,6 +1467,75 @@ def main():
                                                    raw=True))["close"]
     F, Y, R, spyR, fechas = construir(p, tickers, usar_rel=not args.sin_relaciones,
                                       fund=fund, close_raw=close_raw, insiders=insiders, noticias=noticias)
+    return p, tickers, F, Y, R, spyR, fechas
+
+
+def objetivo_portafolio(Y, Ys):
+    """Lo que aprende la red grande: retorno real por sobre SPY (recortado)."""
+    return np.where(np.isfinite(Ys), np.clip(np.nan_to_num(Y), -0.5, 0.5), np.nan).astype(np.float32)
+
+
+def entrenar_produccion(args, F, Y, tickers, fechas, salida="modelo_red.pt"):
+    """Entrena la red grande (la versión validada: portafolio, filtros, 21 días) con los datos más
+    recientes y la guarda para que el paper trading la use. Mismo esquema que cada tramo de la prueba."""
+    import torch
+    T, N, H = Y.shape
+    gap = max(HORIZONTES) + 2
+    t_fin = T - 1 - gap                       # último día con el resultado futuro ya conocido
+    t_ini = t_fin - TRAIN_DAYS + 1
+    val_len = int(TRAIN_DAYS * VAL_FRAC)
+    v_ini = t_fin - val_len + 1
+    fit_fin = v_ini - gap - 1
+    mu = F[t_ini:t_fin + 1].reshape(-1, F.shape[2]).mean(axis=0)
+    sd = F[t_ini:t_fin + 1].reshape(-1, F.shape[2]).std(axis=0) + 1e-8
+    Fn = np.clip((F - mu) / sd, -5, 5).astype(np.float32)
+    Ys = objetivo_relativo(Y)
+    Yp = objetivo_portafolio(Y, Ys)
+    sel = np.where(FILTRO[t_fin])[0] if FILTRO is not None and FILTRO[t_fin].sum() >= 30 else np.arange(N)
+    print(f"\nPRODUCCIÓN: entreno con datos hasta {fechas[t_fin].date()}, {len(sel)} acciones pasan los filtros.")
+    Fs = np.ascontiguousarray(Fn[:, sel])
+    Yps, Yss = np.ascontiguousarray(Yp[:, sel]), Ys[:, sel]
+    d_tr = np.arange(t_ini, fit_fin + 1)
+    d_tr = d_tr[np.isfinite(Yss[d_tr]).all(axis=(1, 2))]
+    d_va = np.arange(v_ini, t_fin + 1)
+    d_va = d_va[np.isfinite(Yss[d_va]).all(axis=(1, 2))]
+    estados = []
+    for s_ in range(args.seeds):
+        t0 = time.time()
+        net, ep, vl = entrenar_bloque(Fs, Yps, d_tr, d_va, seed=s_, epochs=args.epochs or 60, objetivo="portafolio")
+        estados.append({k: v.clone() for k, v in net.state_dict().items()})
+        print(f"  semilla {s_}: mejor época {ep}, pérdida val {vl:.4f}, {time.time() - t0:.0f}s", flush=True)
+    torch.save({"estados": estados, "mu": mu, "sd": sd, "nf": F.shape[2], "H": H,
+                "horizontes": list(HORIZONTES), "n_precio": NF_PRECIO, "grupos": GRUPOS,
+                "acciones": [tickers[i] for i in sel], "entrenado_hasta": str(fechas[t_fin].date()),
+                "creado": str(datetime.now(timezone.utc))}, salida)
+    print(f"Modelo guardado en {salida} ({len(estados)} redes).")
+
+
+def puntajes_red(ck, F, tickers, dias, h=21):
+    """Puntaje de la red guardada para cada acción del modelo, en los días pedidos (horizonte h)."""
+    import torch
+    if F.shape[2] != ck["nf"]:
+        raise ValueError(f"los datos tienen {F.shape[2]} variables y el modelo {ck['nf']}; hay que reentrenar")
+    idx = [tickers.index(t) for t in ck["acciones"] if t in tickers]
+    nombres = [tickers[i] for i in idx]
+    Fn = np.clip((F[:, idx] - ck["mu"]) / ck["sd"], -5, 5).astype(np.float32)
+    hi = ck["horizontes"].index(h)
+    acum = np.zeros((len(dias), len(idx)))
+    for est in ck["estados"]:
+        net = crear_red_bloque(ck["nf"], ck["H"], n_precio=ck["n_precio"], grupos=ck["grupos"])
+        net.load_state_dict(est)
+        net.eval()
+        acum += predecir_bloque(net, Fn, np.asarray(dias))[:, :, hi]
+    return nombres, acum / len(ck["estados"])
+
+
+def main():
+    args = crear_parser().parse_args()
+    p, tickers, F, Y, R, spyR, fechas = preparar(args)
+    if args.produccion:
+        entrenar_produccion(args, F, Y, tickers, fechas)
+        return
     T, N, H = Y.shape
     print(f"{N} acciones, {T} días ({fechas[0].date()} a {fechas[-1].date()}).")
 

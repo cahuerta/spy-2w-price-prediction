@@ -1,12 +1,19 @@
-name: Paper trading (Todas juntas escalonada)
+name: Paper trading (red grande)
 
 on:
-  # programación automática APAGADA (29-nov-2026): solo corre a mano desde Actions
+  schedule:
+    # varias veces al día (GitHub a veces atrasa horas las tareas programadas); si ya operó, no repite
+    - cron: "45 14 * * 1-5"   # 11:45 Chile
+    - cron: "30 16 * * 1-5"   # 13:30 Chile
+    - cron: "30 18 * * 1-5"   # 15:30 Chile
   workflow_dispatch:
     inputs:
       forzar:
-        description: "Rebalancear hoy aunque no sea inicio de trimestre (si / no)"
+        description: "Recalcular y ajustar hoy aunque no toque (si / no)"
         default: "no"
+      estrategia:
+        description: "red (red grande 21d + filtro de mercado) o regla (Todas juntas)"
+        default: "red"
       solo_mostrar:
         description: "Solo mostrar qué haría, sin mandar órdenes (si / no)"
         default: "no"
@@ -14,14 +21,19 @@ on:
 jobs:
   operar:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: Instalar
-        run: pip install alpaca-py pandas numpy requests lxml
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install alpaca-py pandas numpy requests lxml
+      - name: Traer el modelo entrenado (rama 'modelo')
+        run: |
+          git fetch -q origin modelo && git show origin/modelo:modelo_red.pt > modelo_red.pt || echo "Todavía no hay modelo entrenado"
       - name: Operar en paper
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
@@ -30,8 +42,8 @@ jobs:
         shell: bash
         run: |
           norm() { echo "$1" | tr "[:upper:]" "[:lower:]" | sed "s/í/i/g; s/Í/i/g" | xargs; }
-          EXTRA=""
-          if [ "$(norm "${{ inputs.forzar }}")" = "si" ]; then EXTRA="--forzar"; fi
+          EXTRA="--estrategia ${{ inputs.estrategia || 'red' }}"
+          if [ "$(norm "${{ inputs.forzar }}")" = "si" ]; then EXTRA="$EXTRA --forzar"; fi
           if [ "$(norm "${{ inputs.solo_mostrar }}")" = "si" ]; then EXTRA="$EXTRA --solo-mostrar"; fi
           set -o pipefail
           python -u operar_paper.py $EXTRA 2>&1 | tee salida.txt

@@ -81,10 +81,66 @@ def es_inicio_mes(ultima_sesion):
     return ultima_sesion.to_period("M") != hoy.to_period("M")
 
 
+ANCLA = "2026-12-01"   # primer día del paper trading de la red (desde aquí se cuentan los días)
+CADA = 21              # cada cartera rota cada 21 días hábiles; hay 3, desfasadas 7 días
+
+
+def plan_red():
+    """Calendario de la red: cuántos días hábiles van desde el ancla, qué cartera rota hoy y la
+    exposición del filtro de mercado. Solo baja SPY y VIXY (rápido)."""
+    df = vr.descargar_alpaca(2.0, "paper_spy.csv", True, [vr.BENCH])
+    c = vr.a_paneles(df)["close"]
+    expo = vr.exposicion(c[vr.BENCH], c["VIXY"] if "VIXY" in c.columns else None)
+    pasadas = c.index[c.index >= pd.Timestamp(ANCLA)]
+    n_hoy = len(pasadas)                         # hoy es la sesión número n_hoy (0 = primer día)
+    rota_hoy = [j for j in range(PARTES) if n_hoy == 0 or (n_hoy - 7 * j) % CADA == 0]
+    ult = {}
+    for j in range(PARTES):
+        n = n_hoy
+        while n > 0 and (n - 7 * j) % CADA != 0:
+            n -= 1
+        ult[j] = n                               # sesión de su última rotación (0 = el ancla)
+    # fecha de los datos con que decidió cada cartera: el cierre anterior a esa sesión
+    sesiones = list(pasadas) + [None]            # None = hoy (aún sin barra)
+    previo = {}
+    for j, n in ult.items():
+        if sesiones[n] is None:
+            previo[j] = c.index[-1]
+        else:
+            pos = c.index.get_loc(sesiones[n])
+            previo[j] = c.index[max(pos - 1, 0)]
+    return n_hoy, rota_hoy, previo, float(expo[-1]), float(expo[-2]), c[vr.BENCH]
+
+
+def objetivo_red(previo, expo_hoy):
+    """Pesos objetivo: 3 carteras de 10 acciones (las de mejor puntaje de la red el día que rotó
+    cada una), cada una con 1/3 del dinero, todo multiplicado por la exposición del filtro de mercado."""
+    import torch
+    if not os.path.exists("modelo_red.pt"):
+        sys.exit("No hay modelo entrenado (modelo_red.pt). Corre primero 'Entrenar red (producción)'.")
+    ck = torch.load("modelo_red.pt", weights_only=False)
+    print(f"Modelo: entrenado con datos hasta {ck['entrenado_hasta']} ({len(ck['estados'])} redes, "
+          f"{len(ck['acciones'])} acciones).")
+    a = vr.crear_parser().parse_args(["--years", "3", "--refresh", "--sin-noticias", "--horizontes",
+                                      ",".join(str(h) for h in ck["horizontes"])])
+    p, tk, F, Y, R, spyR, fechas = vr.preparar(a)
+    filas = {j: fechas.get_loc(d) if d in fechas else len(fechas) - 1 for j, d in previo.items()}
+    nombres, sc = vr.puntajes_red(ck, F, tk, list(filas.values()))
+    objetivo, carts = {}, []
+    for (j, fila), puntos in zip(filas.items(), sc):
+        top = [nombres[i] for i in np.argsort(-puntos)[:K]]
+        carts.append((j + 1, fechas[fila].date(), top))
+        for t in top:
+            objetivo[t] = objetivo.get(t, 0.0) + expo_hoy / (K * PARTES)
+    return objetivo, carts
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--forzar", action="store_true", help="rebalancear hoy aunque no sea inicio de trimestre")
     ap.add_argument("--solo-mostrar", action="store_true", help="no mandar órdenes, solo mostrar qué haría")
+    ap.add_argument("--estrategia", choices=["red", "regla"], default="red",
+                    help="red: red grande 21d + filtro de mercado (la validada); regla: 'Todas juntas' escalonada")
     args = ap.parse_args()
 
     key, secret = os.getenv("ALPACA_API_KEY"), os.getenv("ALPACA_SECRET_KEY")
@@ -100,6 +156,42 @@ def main():
     posiciones = {ps.symbol: float(ps.market_value) for ps in cli.get_all_positions()}
     abierto = cli.get_clock().is_open
     pendientes = cli.get_orders()          # órdenes abiertas (aún sin ejecutar)
+
+    if args.estrategia == "red":
+        n_hoy, rota_hoy, previo, expo_hoy, expo_ayer, spy = plan_red()
+        motivo = ("forzado" if args.forzar else "cuenta sin acciones" if not posiciones else
+                  f"rota la cartera {', '.join(str(j + 1) for j in rota_hoy)}" if rota_hoy else
+                  "cambió el filtro de mercado" if expo_hoy != expo_ayer else "")
+        print("\n" + "=" * 70)
+        print(f"PAPER TRADING — red grande 21d + filtro de mercado — día hábil {n_hoy} desde {ANCLA}")
+        print("=" * 70)
+        print(f"Cuenta paper: {equity:,.2f} USD | efectivo {float(cuenta.cash):,.2f} USD | "
+              f"mercado {'ABIERTO' if abierto else 'cerrado'} | filtro de mercado: invertir {expo_hoy * 100:.0f}%")
+        for j in range(PARTES):
+            print(f"  Cartera {j + 1}: decide con datos del {previo[j].date()}"
+                  + ("  <- rota hoy" if j in rota_hoy else ""))
+        print("\nPosiciones actuales:")
+        for sym, mv in sorted(posiciones.items(), key=lambda x: -x[1]):
+            print(f"  {sym:<6} {mv:>11,.2f} USD ({mv / equity * 100:4.1f}%)")
+        if not posiciones:
+            print("  (ninguna)")
+        if not motivo:
+            print("\nHoy no toca operar (ninguna cartera rota y el filtro de mercado no cambió).")
+            return
+        if pendientes and not args.forzar:
+            print(f"\nHay {len(pendientes)} órdenes pendientes; no se recalcula hoy.")
+            return
+        print(f"\n¿Ajustar hoy? SÍ ({motivo}). Calculando con la red...")
+        objetivo, carts = objetivo_red(previo, expo_hoy)
+        print("\nCarteras (cada una con 1/3 del dinero invertido):")
+        for j, d, accs in carts:
+            print(f"  Cartera {j} (datos del {d}): {', '.join(accs)}")
+        print("\nPeso objetivo de cada acción:")
+        for a_, w in sorted(objetivo.items(), key=lambda x: -x[1]):
+            print(f"  {a_:<6} {w * 100:4.1f}%  ahora {posiciones.get(a_, 0.0) / equity * 100:4.1f}%")
+        toca = True
+        return ejecutar_ordenes(args, cli, equity, posiciones, objetivo, pendientes, abierto,
+                                MarketOrderRequest, OrderSide, TimeInForce)
 
     tabla, ultima, spy, serie = ranking_hoy()
     carts = carteras(serie)
@@ -152,7 +244,12 @@ def main():
           f"({'forzado' if args.forzar else 'cuenta sin acciones' if not posiciones else 'primer día hábil del mes' if toca else 'se ajusta el primer día hábil de cada mes'})")
     if not toca:
         return
+    ejecutar_ordenes(args, cli, equity, posiciones, objetivo, pendientes, abierto,
+                     MarketOrderRequest, OrderSide, TimeInForce)
 
+
+def ejecutar_ordenes(args, cli, equity, posiciones, objetivo, pendientes, abierto,
+                     MarketOrderRequest, OrderSide, TimeInForce):
     invertible = equity * (1 - EFECTIVO)
     ordenes = []
     for sym, mv in posiciones.items():
