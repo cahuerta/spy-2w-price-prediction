@@ -96,6 +96,10 @@ PRECIO_OK = None            # [días, acciones] precio de al menos 5 USD
 FILTRO = None               # [días, acciones] pasa TODOS los filtros (lo que puede elegir la red)
 EXPO = None                 # [días] cuánto invertir según el filtro de mercado (1 = todo, 0.25 = poco)
 PRED_RED = {}               # predicciones de la red grande por horizonte (para la tabla de mismos días)
+PRED_CAL = {}               # red del carril calidad
+PRED_CRE = {}               # red del carril crecimiento
+CARRIL_P = {}               # predicciones completas por carril ("cal", "cre")
+CARRILES_OFF = False        # --sin-carriles
 SPY_FWD = None              # [días, horizontes] retorno futuro de SPY (para el objetivo 'alfa')
 BETA_T = None               # [días, acciones] beta de cada acción con datos hasta ese día
 DEMO_Q = {}                 # calidad inventada de cada acción en los datos de prueba
@@ -1227,25 +1231,36 @@ def correr_walk_forward(F, Y, tr_list, gap, seeds, epochs, modelo="fila", frac=1
 
         if modelo == "bloque" and FILTRO is not None and FILTRO[t_fin].sum() >= 30:
             # solo las acciones que pasan los filtros el último día de entrenamiento (sin mirar adelante)
-            sel = np.where(FILTRO[t_fin])[0]
-            print(f"  tramo {k}: {len(sel)} de {N} acciones pasan los filtros", flush=True)
-            Fs, Yps, Yss = Fn[:, sel], Yp[:, sel], Ys[:, sel]
-            dias_tr = np.arange(t_ini, fit_fin + 1)
-            dias_tr = dias_tr[np.isfinite(Yss[dias_tr]).all(axis=(1, 2))]
-            dias_va = np.arange(v_ini, t_fin + 1)
-            dias_va = dias_va[np.isfinite(Yss[dias_va]).all(axis=(1, 2))]
-            dias_te = np.arange(a, b + 1)
-            acum_b = np.zeros((len(dias_te), len(sel), H))
-            for s in range(seeds):
-                t0 = time.time()
-                net, ep, vl = entrenar_bloque(np.ascontiguousarray(Fs), np.ascontiguousarray(Yps), dias_tr, dias_va,
-                                              seed=s, epochs=epochs, frac=frac, objetivo=objetivo)
-                acum_b += predecir_bloque(net, np.ascontiguousarray(Fs), dias_te)
-                print(f"  tramo {k}/{len(tr_list)} semilla {s}: {len(dias_tr)} días de entrenamiento, "
-                      f"mejor época {ep}, pérdida val {vl:.4f}, {time.time() - t0:.0f}s", flush=True)
-            bloque_p = np.full((b - a + 1, N, H), -1e3)    # las que no pasan los filtros: al fondo
-            bloque_p[:, sel] = acum_b / seeds
-            pred[a:b + 1] = bloque_p
+            def entrenar_sel(sel, nombre):
+                print(f"  tramo {k} [{nombre}]: {len(sel)} de {N} acciones", flush=True)
+                Fs = np.ascontiguousarray(Fn[:, sel])
+                Yps, Yss = np.ascontiguousarray(Yp[:, sel]), Ys[:, sel]
+                d_tr = np.arange(t_ini, fit_fin + 1)
+                d_tr = d_tr[np.isfinite(Yss[d_tr]).all(axis=(1, 2))]
+                d_va = np.arange(v_ini, t_fin + 1)
+                d_va = d_va[np.isfinite(Yss[d_va]).all(axis=(1, 2))]
+                d_te = np.arange(a, b + 1)
+                acum_b = np.zeros((len(d_te), len(sel), H))
+                for s_ in range(seeds):
+                    t0 = time.time()
+                    net, ep, vl = entrenar_bloque(Fs, Yps, d_tr, d_va, seed=s_, epochs=epochs, frac=frac,
+                                                  objetivo=objetivo)
+                    acum_b += predecir_bloque(net, Fs, d_te)
+                    print(f"  tramo {k}/{len(tr_list)} [{nombre}] semilla {s_}: {len(d_tr)} días, "
+                          f"mejor época {ep}, pérdida val {vl:.4f}, {time.time() - t0:.0f}s", flush=True)
+                bloque_p = np.full((b - a + 1, N, H), -1e3)    # las que no están: al fondo
+                bloque_p[:, sel] = acum_b / seeds
+                return bloque_p
+
+            pred[a:b + 1] = entrenar_sel(np.where(FILTRO[t_fin])[0], "una red, todas")
+            if CALIDAD is not None and CRECIMIENTO is not None and not CARRILES_OFF:
+                cal = np.where(FILTRO[t_fin] & CALIDAD[t_fin])[0]
+                cre = np.where(FILTRO[t_fin] & CRECIMIENTO[t_fin] & ~CALIDAD[t_fin])[0]
+                for nom, sel_, destino in (("red calidad", cal, "cal"), ("red crecimiento", cre, "cre")):
+                    if len(sel_) >= 20:
+                        CARRIL_P.setdefault(destino, np.full((T, N, H), -1e3))[a:b + 1] = entrenar_sel(sel_, nom)
+                    else:
+                        print(f"  tramo {k} [{nom}]: solo {len(sel_)} acciones, no alcanza para entrenar")
             continue
 
         if modelo == "bloque":
@@ -1393,6 +1408,7 @@ def main():
     ap.add_argument("--objetivo", type=str.lower, choices=["alfa", "portafolio", "ranking"], default="portafolio",
                     help="portafolio: la red aprende a ganarle a SPY directamente; ranking: a ordenar acciones")
     ap.add_argument("--sin-gestor", action="store_true", help="no correr el gestor diario")
+    ap.add_argument("--sin-carriles", action="store_true", help="no entrenar las dos redes por carril")
     ap.add_argument("--solo-gestor", action="store_true", help="correr solo el gestor diario (más rápido)")
     ap.add_argument("--max-sector", type=int, default=3, help="máximo de acciones por sector en la fila con límite")
     ap.add_argument("--candidatas", type=int, default=20,
@@ -1416,6 +1432,8 @@ def main():
     import torch
     torch.set_num_threads(os.cpu_count() or 1)
     HORIZONTES = tuple(int(x) for x in args.horizontes.split(","))
+    global CARRILES_OFF
+    CARRILES_OFF = args.sin_carriles
 
     if args.demo:
         print(f"MODO PRUEBA con datos inventados ({args.demo}).")
@@ -1742,6 +1760,48 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
         if h in PRED_RED:
             ph = np.nan_to_num(PRED_RED[h], nan=-9.0)
             llenar(f"red grande {h}d", lambda a, b, ph=ph, h=h: base_escalonada(ph, a, b, args.k, cada=h))
+    # DOS REDES (calidad y crecimiento) + coordinador que reparte el dinero cada mes
+    if 21 in PRED_CAL or 21 in PRED_CRE:
+        Wc = np.zeros((T, N + 1))
+        Wg = np.zeros((T, N + 1))
+        for a, b in tr_list:
+            # si en este tramo un carril no tuvo suficientes acciones para entrenar, queda vacío
+            if 21 in PRED_CAL and (PRED_CAL[21][a] > -999).sum() >= args.k:
+                Wc[a:b + 1] = base_escalonada(PRED_CAL[21], a, b, args.k, cada=21)[a:b + 1]
+            if 21 in PRED_CRE and (PRED_CRE[21][a] > -999).sum() >= args.k:
+                Wg[a:b + 1] = base_escalonada(PRED_CRE[21], a, b, args.k, cada=21)[a:b + 1]
+        filas["red calidad 21d"] = Wc
+        filas["red crecimiento 21d"] = Wg
+
+        def ret_dia(Wx, t):
+            return float((Wx[t, :N] * np.nan_to_num(R[t + 2])).sum() + Wx[t, N] * spyR[t + 2]) if t + 2 < T else 0.0
+
+        dias_p = [t for a, b in tr_list for t in range(a, b + 1)]
+        ex_c = {t: ret_dia(Wc, t) - spyR[t + 2] for t in dias_p if t + 2 < T}
+        ex_g = {t: ret_dia(Wg, t) - spyR[t + 2] for t in dias_p if t + 2 < T}
+        Wcoord = np.zeros((T, N + 1))
+        reparto = []
+        cuota = 0.5
+        for i, t in enumerate(dias_p):
+            if i % 21 == 0:
+                # solo resultados ya conocidos: los últimos ~3 meses terminados antes de hoy
+                prev = [u for u in dias_p[max(0, i - 63):max(0, i - 2)]]
+                if prev:
+                    sc = sum(ex_c.get(u, 0.0) for u in prev)
+                    sg = sum(ex_g.get(u, 0.0) for u in prev)
+                    cuota = float(np.clip(0.5 + 2.0 * (sc - sg), 0.2, 0.8))
+                reparto.append(cuota)
+            hay_c, hay_g = Wc[t, :N].sum() > 0, Wg[t, :N].sum() > 0
+            if hay_c and hay_g:
+                Wcoord[t] = cuota * Wc[t] + (1 - cuota) * Wg[t]
+            elif hay_c or hay_g:                  # un solo carril disponible: todo a ese
+                Wcoord[t] = Wc[t] if hay_c else Wg[t]
+            else:
+                Wcoord[t, N] = 1.0                # ninguno: queda en SPY
+        filas["dos redes + coordinador"] = Wcoord
+        print(f"  coordinador: en promedio {np.mean(reparto) * 100:.0f}% a calidad y "
+              f"{(1 - np.mean(reparto)) * 100:.0f}% a crecimiento")
+
     # comparación: sin elegir nada (mide el sesgo de supervivencia en estos mismos días)
     Wt = np.zeros((T, N + 1))
     Wf = np.zeros((T, N + 1))
@@ -1754,7 +1814,7 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
     if FILTRO is not None:
         filas["las que pasan filtros, iguales"] = Wf
     if EXPO is not None:                        # las mismas, invirtiendo menos cuando el mercado está mal
-        for nom in [n for n in filas if n.startswith(("escalonada + filtro", "red grande"))]:
+        for nom in [n for n in filas if n.startswith(("escalonada + filtro", "red grande", "dos redes"))]:
             filas[nom + " + mercado"] = filas[nom] * EXPO[:, None]
     con_sector = sum(x is not None for x in sectores)
     print("\n" + "=" * 78)
@@ -1855,6 +1915,10 @@ def ejecutar(modelo, args, F, Y, R, spyR, tr_list, gap):
     if modelo == "bloque":
         for hi, h in enumerate(HORIZONTES):
             PRED_RED[h] = pred[:, :, hi]
+            if "cal" in CARRIL_P:
+                PRED_CAL[h] = CARRIL_P["cal"][:, :, hi]
+            if "cre" in CARRIL_P:
+                PRED_CRE[h] = CARRIL_P["cre"][:, :, hi]
 
     B = betas_rodantes(R, spyR)
     if GATES_LOG and GRUPOS:
