@@ -1742,6 +1742,17 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
         if h in PRED_RED:
             ph = np.nan_to_num(PRED_RED[h], nan=-9.0)
             llenar(f"red grande {h}d", lambda a, b, ph=ph, h=h: base_escalonada(ph, a, b, args.k, cada=h))
+    # comparación: sin elegir nada (mide el sesgo de supervivencia en estos mismos días)
+    Wt = np.zeros((T, N + 1))
+    Wf = np.zeros((T, N + 1))
+    for a, b in tr_list:
+        Wt[a:b + 1, :N] = 1.0 / N
+        if FILTRO is not None:
+            m = FILTRO[a:b + 1].astype(float)
+            Wf[a:b + 1, :N] = m / np.maximum(m.sum(axis=1, keepdims=True), 1)
+    filas[f"las {N} iguales (sin elegir)"] = Wt
+    if FILTRO is not None:
+        filas["las que pasan filtros, iguales"] = Wf
     if EXPO is not None:                        # las mismas, invirtiendo menos cuando el mercado está mal
         for nom in [n for n in filas if n.startswith(("escalonada + filtro", "red grande"))]:
             filas[nom + " + mercado"] = filas[nom] * EXPO[:, None]
