@@ -83,6 +83,7 @@ def es_inicio_mes(ultima_sesion):
 
 ANCLA = "2026-12-01"   # primer día del paper trading de la red (desde aquí se cuentan los días)
 CADA = 21              # cada cartera rota cada 21 días hábiles; hay 3, desfasadas 7 días
+REG = {}              # lo que pasó en esta corrida (se guarda en la bitácora de la página)
 
 
 def plan_red():
@@ -119,6 +120,7 @@ def objetivo_red(previo, expo_hoy):
     if not os.path.exists("modelo_red.pt"):
         sys.exit("No hay modelo entrenado (modelo_red.pt). Corre primero 'Entrenar red (producción)'.")
     ck = torch.load("modelo_red.pt", weights_only=False)
+    REG["modelo"] = str(ck["entrenado_hasta"])
     print(f"Modelo: entrenado con datos hasta {ck['entrenado_hasta']} ({len(ck['estados'])} redes, "
           f"{len(ck['acciones'])} acciones).")
     a = vr.crear_parser().parse_args(["--years", "3", "--refresh", "--sin-noticias", "--horizontes",
@@ -136,6 +138,17 @@ def objetivo_red(previo, expo_hoy):
 
 
 def main():
+    try:
+        correr()
+    finally:
+        if REG.get("estrategia") == "red":
+            try:
+                publicar_registro()
+            except Exception as e:  # noqa: BLE001  (la página nunca debe frenar la operación)
+                print(f"\nNo se pudo actualizar la página de seguimiento: {e}")
+
+
+def correr():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--forzar", action="store_true", help="rebalancear hoy aunque no sea inicio de trimestre")
     ap.add_argument("--solo-mostrar", action="store_true", help="no mandar órdenes, solo mostrar qué haría")
@@ -162,6 +175,8 @@ def main():
         motivo = ("forzado" if args.forzar else "cuenta sin acciones" if not posiciones else
                   f"rota la cartera {', '.join(str(j + 1) for j in rota_hoy)}" if rota_hoy else
                   "cambió el filtro de mercado" if expo_hoy != expo_ayer else "")
+        REG.update(estrategia="red", dia=n_hoy, expo=expo_hoy, spy=spy, rota_hoy=[j + 1 for j in rota_hoy],
+                   proxima={j + 1: ((-(n_hoy - 7 * j)) % CADA) or CADA for j in range(PARTES)})
         print("\n" + "=" * 70)
         print(f"PAPER TRADING — red grande 21d + filtro de mercado — día hábil {n_hoy} desde {ANCLA}")
         print("=" * 70)
@@ -183,6 +198,8 @@ def main():
             return
         print(f"\n¿Ajustar hoy? SÍ ({motivo}). Calculando con la red...")
         objetivo, carts = objetivo_red(previo, expo_hoy)
+        REG["motivo"] = motivo
+        REG["carteras"] = [{"n": j, "datos": str(d), "acciones": list(accs)} for j, d, accs in carts]
         print("\nCarteras (cada una con 1/3 del dinero invertido):")
         for j, d, accs in carts:
             print(f"  Cartera {j} (datos del {d}): {', '.join(accs)}")
@@ -282,8 +299,163 @@ def ejecutar_ordenes(args, cli, equity, posiciones, objetivo, pendientes, abiert
                     symbol=sym, notional=round(abs(monto), 2),
                     side=OrderSide.BUY if monto > 0 else OrderSide.SELL, time_in_force=TimeInForce.DAY))
             print(f"  enviada: {sym}")
+            REG.setdefault("ordenes", []).append(
+                {"accion": sym, "lado": "compra" if monto > 0 else "venta", "monto": round(abs(monto), 2),
+                 "tipo": "salir" if tipo == "cerrar" else "ajustar", "motivo": REG.get("motivo", "")})
         except Exception as e:  # noqa: BLE001
             print(f"  ERROR en {sym}: {e}")
+
+
+CARPETA = "registro"   # rama 'registro' (la publica GitHub Pages): index.html + bitacora.json + datos.json
+
+
+def _num(x):
+    return None if x is None else round(float(x), 4)
+
+
+def publicar_registro():
+    """Guarda lo de hoy en la bitácora (nunca se borra) y arma datos.json para la página: valor de la
+    cuenta día a día contra el mismo dinero en SPY, posiciones con precio de compra y ganancia, acciones
+    ya vendidas con su resultado, carteras y próximas rotaciones."""
+    import json
+    import requests
+    from alpaca.common.enums import Sort
+    from alpaca.trading.client import TradingClient
+    from alpaca.trading.enums import QueryOrderStatus
+    from alpaca.trading.requests import GetOrdersRequest, GetPortfolioHistoryRequest
+
+    key, secret = os.getenv("ALPACA_API_KEY"), os.getenv("ALPACA_SECRET_KEY")
+    cli = TradingClient(key, secret, paper=True)
+    nyc = pd.Timestamp(datetime.now(vr.timezone.utc)).tz_convert("America/New_York")
+    hoy = str(nyc.date())
+    os.makedirs(CARPETA, exist_ok=True)
+    ruta_b = os.path.join(CARPETA, "bitacora.json")
+    bit = json.load(open(ruta_b)) if os.path.exists(ruta_b) else {"dias": {}, "carteras": [], "operaciones": {}}
+
+    # --- bitácora del día (varias corridas al día se juntan en una sola entrada) ---
+    ent = bit["dias"].setdefault(hoy, {"ordenes": []})
+    ent.update({k: REG[k] for k in ("dia", "expo", "rota_hoy") if k in REG})
+    if REG.get("ordenes"):
+        ent["ordenes"] += REG["ordenes"]
+    if REG.get("motivo") and (REG.get("ordenes") or not ent.get("motivo")):
+        ent["motivo"] = REG["motivo"]
+    if REG.get("carteras"):
+        bit["carteras"], bit["carteras_desde"] = REG["carteras"], hoy
+    if REG.get("modelo"):
+        bit["modelo"] = REG["modelo"]
+
+    # --- operaciones ejecutadas (se acumulan por id, así no se pierden aunque Alpaca limite la consulta) ---
+    desde = max(pd.Timestamp(ANCLA), pd.Timestamp(nyc.date()) - pd.Timedelta(days=45))
+    for o in cli.get_orders(GetOrdersRequest(status=QueryOrderStatus.CLOSED, after=desde, limit=500,
+                                             direction=Sort.ASC)):
+        if o.filled_at is None or not o.filled_qty or float(o.filled_qty) == 0:
+            continue
+        bit["operaciones"][str(o.id)] = {
+            "f": str(pd.Timestamp(o.filled_at).tz_convert("America/New_York").date()), "t": str(o.filled_at),
+            "accion": o.symbol, "lado": "compra" if o.side.value == "buy" else "venta",
+            "cant": float(o.filled_qty), "precio": float(o.filled_avg_price)}
+    with open(ruta_b, "w") as f:
+        json.dump(bit, f, ensure_ascii=False, indent=1)
+
+    # --- ganancia ya realizada (acciones vendidas), costo promedio ---
+    abiertas, cerradas, realizada = {}, [], 0.0
+    for op in sorted(bit["operaciones"].values(), key=lambda x: x["t"]):
+        a = abiertas.setdefault(op["accion"], {"cant": 0.0, "costo": 0.0, "desde": op["f"], "invertido": 0.0,
+                                               "vendido": 0.0, "cant_v": 0.0, "gan": 0.0})
+        q, p = op["cant"], op["precio"]
+        if op["lado"] == "compra":
+            if a["cant"] <= 1e-9:
+                a.update(desde=op["f"])
+            a["cant"] += q
+            a["costo"] += q * p
+            a["invertido"] += q * p
+        else:
+            prom = a["costo"] / a["cant"] if a["cant"] > 1e-9 else p
+            g = q * (p - prom)
+            a["gan"] += g
+            realizada += g
+            a["vendido"] += q * p
+            a["cant_v"] += q
+            a["cant"] -= q
+            a["costo"] -= q * prom
+            if a["cant"] <= 1e-6:
+                cerradas.append({"accion": op["accion"], "desde": a["desde"], "hasta": op["f"],
+                                 "compra": round(a["invertido"] / max(a["cant_v"], 1e-9), 4),
+                                 "venta": round(a["vendido"] / a["cant_v"], 4), "ganancia": round(a["gan"], 2),
+                                 "pct": round(a["gan"] / a["invertido"] * 100, 2) if a["invertido"] else 0.0})
+                del abiertas[op["accion"]]
+
+    # --- aportes y retiros de dinero (para comparar justo con SPY) ---
+    flujos = {}
+    try:
+        r = requests.get("https://paper-api.alpaca.markets/v2/account/activities",
+                         params={"activity_types": "CSD,CSW", "after": ANCLA},
+                         headers={"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret}, timeout=30)
+        for a in r.json() if r.ok else []:
+            d = str(a.get("date", ""))[:10]
+            flujos[d] = flujos.get(d, 0.0) + float(a.get("net_amount", 0))
+    except Exception as e:  # noqa: BLE001
+        print(f"  (no se pudieron leer aportes/retiros: {e})")
+
+    # --- valor de la cuenta día a día vs el mismo dinero en SPY ---
+    cuenta = cli.get_account()
+    h = cli.get_portfolio_history(GetPortfolioHistoryRequest(period="1A", timeframe="1D"))
+    serie = {}
+    for t, e in zip(h.timestamp or [], h.equity or []):
+        if e:
+            d = pd.Timestamp(t, unit="s", tz="UTC").tz_convert("America/New_York").date()
+            if str(d) >= ANCLA:
+                serie[str(d)] = float(e)
+    serie[hoy] = float(cuenta.equity)
+    spy = REG["spy"].copy()
+    spy.index = pd.to_datetime(spy.index).tz_localize(None).normalize()
+    try:
+        r = requests.get("https://data.alpaca.markets/v2/stocks/SPY/trades/latest", params={"feed": "iex"},
+                         headers={"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret}, timeout=30)
+        if r.ok:
+            spy.loc[pd.Timestamp(hoy)] = float(r.json()["trade"]["p"])
+            spy = spy[~spy.index.duplicated(keep="last")].sort_index()
+    except Exception:  # noqa: BLE001
+        pass
+    historia, spy_eq, aportes, ant = [], None, None, None
+    for d in sorted(serie):
+        px = float(spy.asof(pd.Timestamp(d)))
+        if spy_eq is None:
+            spy_eq, aportes = serie[d], serie[d]
+        else:
+            fl = flujos.get(d, 0.0)
+            spy_eq = spy_eq * px / ant + fl
+            aportes += fl
+        ant = px
+        historia.append({"f": d, "cuenta": round(serie[d], 2), "spy": round(spy_eq, 2),
+                         "aportes": round(aportes, 2), "spy_px": round(px, 2)})
+
+    # --- posiciones de hoy ---
+    en_cartera = {}
+    for c in bit["carteras"]:
+        for a in c["acciones"]:
+            en_cartera.setdefault(a, []).append(c["n"])
+    posiciones = [{"accion": p.symbol, "cant": _num(p.qty), "compra": _num(p.avg_entry_price),
+                   "actual": _num(p.current_price), "valor": _num(p.market_value), "costo": _num(p.cost_basis),
+                   "ganancia": _num(p.unrealized_pl), "pct": round(float(p.unrealized_plpc) * 100, 2),
+                   "hoy_pct": round(float(p.change_today or 0) * 100, 2),
+                   "desde": abiertas.get(p.symbol, {}).get("desde"), "carteras": en_cartera.get(p.symbol, [])}
+                  for p in cli.get_all_positions()]
+    posiciones.sort(key=lambda x: -(x["valor"] or 0))
+
+    hab = pd.bdate_range(pd.Timestamp(hoy) + pd.Timedelta(days=1), periods=CADA + 2)
+    proxima = {str(j): {"dias": n, "fecha": str(hab[n - 1].date())} for j, n in REG.get("proxima", {}).items()}
+    datos = {"actualizado": str(pd.Timestamp(datetime.now(vr.timezone.utc)).tz_convert("America/Santiago")
+                                .strftime("%Y-%m-%d %H:%M")) + " (hora Chile)",
+             "inicio": ANCLA, "dia": REG.get("dia"), "expo": REG.get("expo"), "modelo": bit.get("modelo"),
+             "efectivo": round(float(cuenta.cash), 2), "realizada": round(realizada, 2),
+             "carteras": bit["carteras"], "carteras_desde": bit.get("carteras_desde"), "proxima": proxima,
+             "historia": historia, "posiciones": posiciones, "cerradas": cerradas[::-1],
+             "bitacora": [dict(f=d, **v) for d, v in sorted(bit["dias"].items(), reverse=True)]}
+    with open(os.path.join(CARPETA, "datos.json"), "w") as f:
+        json.dump(datos, f, ensure_ascii=False)
+    print(f"\nPágina de seguimiento actualizada ({len(historia)} días, {len(posiciones)} posiciones, "
+          f"{len(cerradas)} vendidas).")
 
 
 if __name__ == "__main__":

@@ -18,6 +18,13 @@ on:
         description: "Solo mostrar qué haría, sin mandar órdenes (si / no)"
         default: "no"
 
+permissions:
+  contents: write
+
+concurrency:
+  group: paper
+  cancel-in-progress: false
+
 jobs:
   operar:
     runs-on: ubuntu-latest
@@ -34,6 +41,9 @@ jobs:
       - name: Traer el modelo entrenado (rama 'modelo')
         run: |
           git fetch -q origin modelo:refs/remotes/origin/modelo && git show origin/modelo:modelo_red.pt > modelo_red.pt && echo "Modelo descargado" || echo "Todavía no hay modelo entrenado"
+      - name: Traer el registro histórico (rama 'registro', la que publica la página)
+        run: |
+          git fetch -q origin registro:refs/remotes/origin/registro && git worktree add -q registro origin/registro && echo "Registro descargado" || mkdir -p registro
       - name: Operar en paper
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
@@ -47,6 +57,17 @@ jobs:
           if [ "$(norm "${{ inputs.solo_mostrar }}")" = "si" ]; then EXTRA="$EXTRA --solo-mostrar"; fi
           set -o pipefail
           python -u operar_paper.py $EXTRA 2>&1 | tee salida.txt
+      - name: Guardar registro y actualizar la página
+        if: always()
+        run: |
+          cp pagina.html registro/index.html
+          touch registro/.nojekyll
+          cd registro
+          git config user.name "paper-bot"
+          git config user.email "paper-bot@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Registro $(date -u +%F' '%H:%M) UTC" || echo "Sin cambios en el registro"
+          git push -q origin HEAD:registro
       - name: Resumen
         if: always()
         run: |

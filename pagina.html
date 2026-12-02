@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>APP PREDICTIVA — seguimiento</title>
+<style>
+  :root {
+    --surface: #ffffff; --surface-2: #f4f5f7; --text: #1a1a1a; --text-2: #6b6b6b; --line: #e3e4e8;
+    --s1: #257de0; --s2: #f47230; --gana: #006c10; --pierde: #c0302f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --surface: #191919; --surface-2: #232323; --text: #efefef; --text-2: #9c9c9c; --line: #333;
+            --s1: #338ced; --s2: #e76624; --gana: #0aac23; --pierde: #ef5a5a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface); color: var(--text);
+         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 16px 14px 60px; }
+  h1 { font-size: 20px; margin: 0 0 2px; }
+  h2 { font-size: 16px; margin: 28px 0 8px; }
+  .sub { color: var(--text-2); font-size: 13px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 14px; }
+  .tile { background: var(--surface-2); border-radius: 10px; padding: 10px 12px; }
+  .tile .k { color: var(--text-2); font-size: 12px; }
+  .tile .v { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .tile .d { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .gana { color: var(--gana); } .pierde { color: var(--pierde); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--text-2); font-weight: 500; font-size: 12px; }
+  th:first-child, td:first-child { text-align: left; }
+  tfoot td { font-weight: 650; }
+  .leyenda { display: flex; gap: 16px; font-size: 13px; color: var(--text-2); margin: 4px 0; }
+  .leyenda i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  #graf { position: relative; }
+  #graf svg { display: block; width: 100%; height: auto; touch-action: none; }
+  #tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--line);
+         border-radius: 8px; padding: 6px 9px; font-size: 12.5px; display: none; box-shadow: 0 2px 8px #0002;
+         white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .cart { background: var(--surface-2); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+  .cart b { font-size: 14px; }
+  .chips { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; font-size: 13px; }
+  .dia { border-bottom: 1px solid var(--line); padding: 8px 0; font-size: 13.5px; }
+  .dia .f { font-weight: 600; }
+  .vacio { color: var(--text-2); font-size: 13.5px; padding: 6px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>APP PREDICTIVA — cuenta de práctica</h1>
+  <div class="sub" id="sub">Cargando…</div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <h2>Valor de la cuenta vs el mismo dinero en SPY</h2>
+  <div class="leyenda"><span><i style="background:var(--s1)"></i>Cuenta</span><span><i style="background:var(--s2)"></i>Mismo dinero en SPY</span></div>
+  <div id="graf"><div id="tip"></div></div>
+
+  <h2>Acciones que tengo hoy</h2>
+  <div class="scroll" id="pos"></div>
+
+  <h2>Carteras y próxima rotación</h2>
+  <div id="carts"></div>
+
+  <h2>Resultado por mes</h2>
+  <div class="scroll" id="meses"></div>
+
+  <h2>Acciones ya vendidas</h2>
+  <div class="scroll" id="cerr"></div>
+
+  <h2>Bitácora día a día</h2>
+  <div id="bit"></div>
+</main>
+
+<script>
+const usd = (x, signo) => (x == null ? "—" : (x < 0 ? "-" : signo && x > 0 ? "+" : "") + "$" +
+  Math.abs(x).toLocaleString("es-CL", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const pct = x => (x == null || !isFinite(x) ? "—" : (x > 0 ? "+" : "") + x.toFixed(2).replace(".", ",") + "%");
+const cls = x => (x > 0 ? "gana" : x < 0 ? "pierde" : "");
+const flecha = x => (x > 0 ? "▲ " : x < 0 ? "▼ " : "");
+const fdia = s => { const [a, m, d] = s.split("-"); return `${d}-${m}-${a}`; };
+const $ = id => document.getElementById(id);
+
+fetch("datos.json?t=" + Date.now()).then(r => r.json()).then(pintar).catch(() => {
+  $("sub").textContent = "Todavía no hay datos: aparecen después de la primera corrida del paper trading.";
+});
+
+function pintar(D) {
+  const H = D.historia || [], ult = H[H.length - 1] || { cuenta: 0, spy: 0, aportes: 0 };
+  const gan = ult.cuenta - ult.aportes, ganSpy = ult.spy - ult.aportes;
+  const exp = D.expo == null ? "—" : Math.round(D.expo * 100) + "%";
+  $("sub").textContent = `Desde ${fdia(D.inicio)} · actualizado ${D.actualizado} · día hábil ${D.dia ?? "—"}` +
+    (D.modelo ? ` · modelo con datos hasta ${fdia(D.modelo)}` : "");
+
+  const noRe = (D.posiciones || []).reduce((s, p) => s + (p.ganancia || 0), 0);
+  const tiles = [
+    ["Valor de la cuenta", usd(ult.cuenta), `<span class="${cls(gan)}">${flecha(gan)}${usd(gan, 1)} · ${pct(gan / ult.aportes * 100)}</span>`],
+    ["Si hubiera comprado SPY", usd(ult.spy), `<span class="${cls(ganSpy)}">${flecha(ganSpy)}${usd(ganSpy, 1)} · ${pct(ganSpy / ult.aportes * 100)}</span>`],
+    ["Diferencia vs SPY", `<span class="${cls(gan - ganSpy)}">${usd(gan - ganSpy, 1)}</span>`, (gan - ganSpy) >= 0 ? "le gano al mercado" : "pierdo contra el mercado"],
+    ["Ganancia en acciones que tengo", `<span class="${cls(noRe)}">${usd(noRe, 1)}</span>`, `ya vendidas: <span class="${cls(D.realizada)}">${usd(D.realizada, 1)}</span>`],
+    ["Invertido en bolsa", exp, `efectivo ${usd(D.efectivo)}`],
+  ];
+  $("tiles").innerHTML = tiles.map(([k, v, d]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`).join("");
+
+  grafico(H);
+
+  // posiciones
+  const P = D.posiciones || [];
+  if (!P.length) $("pos").innerHTML = `<div class="vacio">Sin acciones por ahora.</div>`;
+  else {
+    const tv = P.reduce((s, p) => s + p.valor, 0), tc = P.reduce((s, p) => s + p.costo, 0);
+    $("pos").innerHTML = `<table><thead><tr><th>Acción</th><th>Gano / pierdo</th><th>%</th><th>Compré a</th><th>Vale hoy</th><th>Valor</th><th>Hoy</th><th>Cantidad</th><th>Cartera</th><th>Desde</th></tr></thead><tbody>` +
+      P.map(p => `<tr><td><b>${p.accion}</b></td><td class="${cls(p.ganancia)}">${flecha(p.ganancia)}${usd(p.ganancia, 1)}</td><td class="${cls(p.pct)}">${pct(p.pct)}</td>
+        <td>${usd(p.compra)}</td><td>${usd(p.actual)}</td><td>${usd(p.valor)}</td><td class="${cls(p.hoy_pct)}">${pct(p.hoy_pct)}</td>
+        <td>${p.cant.toLocaleString("es-CL", { maximumFractionDigits: 3 })}</td><td>${p.carteras.join(", ") || "—"}</td><td>${p.desde ? fdia(p.desde) : "—"}</td></tr>`).join("") +
+      `</tbody><tfoot><tr><td>Total</td><td class="${cls(tv - tc)}">${flecha(tv - tc)}${usd(tv - tc, 1)}</td><td class="${cls(tv - tc)}">${pct((tv / tc - 1) * 100)}</td><td></td><td></td><td>${usd(tv)}</td><td></td><td></td><td></td><td></td></tr></tfoot></table>`;
+  }
+
+  // carteras
+  const C = D.carteras || [];
+  $("carts").innerHTML = C.length ? C.map(c => {
+    const pr = (D.proxima || {})[String(c.n)];
+    return `<div class="cart"><b>Cartera ${c.n}</b> <span class="sub">· decidida con datos del ${fdia(c.datos)}` +
+      (pr ? ` · rota en ${pr.dias} días hábiles (aprox. ${fdia(pr.fecha)})` : "") + `</span>
+      <div class="chips">${c.acciones.map(a => `<span class="chip">${a}</span>`).join("")}</div></div>`;
+  }).join("") + `<div class="sub">Cada cartera tiene 1/3 del dinero invertido, en 10 acciones iguales.</div>`
+    : `<div class="vacio">Las carteras aparecen después de la primera compra.</div>`;
+
+  // meses
+  const M = {};
+  H.forEach((h, i) => { const m = h.f.slice(0, 7); (M[m] = M[m] || []).push(i); });
+  const filas = Object.keys(M).map(m => {
+    const ini = H[Math.max(M[m][0] - 1, 0)], fin = H[M[m][M[m].length - 1]];
+    const ap = fin.aportes - ini.aportes;
+    const rc = (fin.cuenta - ini.cuenta - ap) / ini.cuenta * 100, rs = (fin.spy - ini.spy - ap) / ini.spy * 100;
+    return [m, fin.cuenta - ini.cuenta - ap, rc, rs];
+  });
+  $("meses").innerHTML = filas.length ? `<table><thead><tr><th>Mes</th><th>Gané / perdí</th><th>Cuenta</th><th>SPY</th><th>Diferencia</th></tr></thead><tbody>` +
+    filas.reverse().map(([m, g, rc, rs]) => `<tr><td>${m.slice(5)}-${m.slice(0, 4)}</td><td class="${cls(g)}">${usd(g, 1)}</td><td class="${cls(rc)}">${pct(rc)}</td><td class="${cls(rs)}">${pct(rs)}</td><td class="${cls(rc - rs)}">${pct(rc - rs)}</td></tr>`).join("") + `</tbody></table>`
+    : `<div class="vacio">Sin datos aún.</div>`;
+
+  // vendidas
+  const V = D.cerradas || [];
+  $("cerr").innerHTML = V.length ? `<table><thead><tr><th>Acción</th><th>Gané / perdí</th><th>%</th><th>Precio compra</th><th>Precio venta</th><th>Compré</th><th>Vendí</th></tr></thead><tbody>` +
+    V.map(v => `<tr><td><b>${v.accion}</b></td><td class="${cls(v.ganancia)}">${flecha(v.ganancia)}${usd(v.ganancia, 1)}</td><td class="${cls(v.pct)}">${pct(v.pct)}</td><td>${usd(v.compra)}</td><td>${usd(v.venta)}</td><td>${fdia(v.desde)}</td><td>${fdia(v.hasta)}</td></tr>`).join("") + `</tbody></table>`
+    : `<div class="vacio">Todavía no se ha vendido ninguna.</div>`;
+
+  // bitácora
+  const B = D.bitacora || [];
+  $("bit").innerHTML = B.length ? B.map(b => {
+    const o = b.ordenes || [];
+    const comp = o.filter(x => x.lado === "compra"), vend = o.filter(x => x.lado === "venta");
+    const lista = (arr, t) => arr.length ? `<div>${t}: ${arr.map(x => `${x.accion} ${usd(x.monto)}`).join(" · ")}</div>` : "";
+    return `<div class="dia"><span class="f">${fdia(b.f)}</span> <span class="sub">· día ${b.dia ?? "—"} · invertido ${b.expo == null ? "—" : Math.round(b.expo * 100) + "%"}</span>
+      <div>${o.length ? (b.motivo || "ajuste") : (b.motivo ? b.motivo + " (sin órdenes)" : "Sin cambios: no tocaba operar")}</div>
+      ${lista(vend, "Vendí")}${lista(comp, "Compré")}</div>`;
+  }).join("") : `<div class="vacio">Sin registros aún.</div>`;
+}
+
+function grafico(H) {
+  const box = $("graf");
+  if (H.length < 2) { box.insertAdjacentHTML("beforeend", `<div class="vacio">El gráfico aparece desde el segundo día.</div>`); return; }
+  const W = Math.max(320, box.clientWidth || 860), Ht = W < 600 ? 240 : 300, m = { l: 64, r: 10, t: 12, b: 26 };
+  const vals = H.flatMap(h => [h.cuenta, h.spy]);
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * 0.08 || hi * 0.01; lo -= pad; hi += pad;
+  const x = i => m.l + (W - m.l - m.r) * i / (H.length - 1), y = v => m.t + (Ht - m.t - m.b) * (1 - (v - lo) / (hi - lo));
+  const ticks = 4, gy = [...Array(ticks + 1)].map((_, k) => lo + (hi - lo) * k / ticks);
+  const linea = k => H.map((h, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(h[k]).toFixed(1)}`).join("");
+  const nx = Math.min(5, H.length), xs = [...Array(nx)].map((_, k) => Math.round(k * (H.length - 1) / (nx - 1 || 1)));
+  const svg = `<svg viewBox="0 0 ${W} ${Ht}" role="img" aria-label="Valor de la cuenta y del mismo dinero en SPY">
+    ${gy.map(v => `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/>
+      <text x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--text-2)">$${Math.round(v).toLocaleString("es-CL")}</text>`).join("")}
+    ${xs.map(i => `<text x="${x(i)}" y="${Ht - 6}" text-anchor="middle" font-size="11" fill="var(--text-2)">${fdia(H[i].f).slice(0, 5)}</text>`).join("")}
+    <path d="${linea("spy")}" fill="none" stroke="var(--s2)" stroke-width="2" stroke-linejoin="round"/>
+    <path d="${linea("cuenta")}" fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round"/>
+    <line id="cx" y1="${m.t}" y2="${Ht - m.b}" stroke="var(--text-2)" stroke-width="1" visibility="hidden"/>
+    <circle id="p1" r="4" fill="var(--s1)" stroke="var(--surface)" stroke-width="2" visibility="hidden"/>
+    <circle id="p2" r="4" fill="var(--s2)" stroke="var(--surface)" stroke-width="2" visibility="hidden"/>
+    <rect x="${m.l}" y="0" width="${W - m.l - m.r}" height="${Ht}" fill="transparent" id="hit"/>
+  </svg>`;
+  box.insertAdjacentHTML("beforeend", svg);
+  const s = box.querySelector("svg"), tip = $("tip");
+  const mover = ev => {
+    const r = s.getBoundingClientRect(), px = (ev.clientX - r.left) * W / r.width;
+    const i = Math.max(0, Math.min(H.length - 1, Math.round((px - m.l) / (W - m.l - m.r) * (H.length - 1)))), h = H[i];
+    for (const [id, k] of [["p1", "cuenta"], ["p2", "spy"]]) { const c = s.querySelector("#" + id); c.setAttribute("cx", x(i)); c.setAttribute("cy", y(h[k])); c.setAttribute("visibility", "visible"); }
+    const cx = s.querySelector("#cx"); cx.setAttribute("x1", x(i)); cx.setAttribute("x2", x(i)); cx.setAttribute("visibility", "visible");
+    const g = h.cuenta - h.aportes, gs = h.spy - h.aportes;
+    tip.innerHTML = `<b>${fdia(h.f)}</b><br><span style="color:var(--s1)">■</span> Cuenta ${usd(h.cuenta)} <span class="${cls(g)}">(${usd(g, 1)})</span>` +
+      `<br><span style="color:var(--s2)">■</span> SPY ${usd(h.spy)} <span class="${cls(gs)}">(${usd(gs, 1)})</span>`;
+    tip.style.display = "block";
+    const lx = x(i) * r.width / W;
+    tip.style.left = Math.min(Math.max(lx - tip.offsetWidth / 2, 0), r.width - tip.offsetWidth) + "px";
+    tip.style.top = "-8px";
+  };
+  const salir = () => { tip.style.display = "none"; ["#p1", "#p2", "#cx"].forEach(q => s.querySelector(q).setAttribute("visibility", "hidden")); };
+  s.addEventListener("pointermove", mover); s.addEventListener("pointerdown", mover); s.addEventListener("pointerleave", salir);
+}
+</script>
+</body>
+</html>
