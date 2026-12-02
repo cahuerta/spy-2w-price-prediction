@@ -33,7 +33,7 @@ jobs:
           pip install alpaca-py pandas numpy requests lxml
       - name: Traer el modelo entrenado (rama 'modelo')
         run: |
-          git fetch -q origin modelo && git show origin/modelo:modelo_red.pt > modelo_red.pt || echo "Todavía no hay modelo entrenado"
+          git fetch -q origin modelo:refs/remotes/origin/modelo && git show origin/modelo:modelo_red.pt > modelo_red.pt && echo "Modelo descargado" || echo "Todavía no hay modelo entrenado"
       - name: Operar en paper
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
