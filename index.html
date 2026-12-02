@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>APP PREDICTIVA — seguimiento</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icono-192.png">
+<link rel="apple-touch-icon" href="icono-192.png">
+<meta name="theme-color" content="#14213d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Predictiva">
 <style>
   :root {
     --surface: #ffffff; --surface-2: #f4f5f7; --text: #1a1a1a; --text-2: #6b6b6b; --line: #e3e4e8;
@@ -76,6 +82,7 @@
 </main>
 
 <script>
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 const usd = (x, signo) => (x == null ? "—" : (x < 0 ? "-" : signo && x > 0 ? "+" : "") + "$" +
   Math.abs(x).toLocaleString("es-CL", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const pct = x => (x == null || !isFinite(x) ? "—" : (x > 0 ? "+" : "") + x.toFixed(2).replace(".", ",") + "%");
