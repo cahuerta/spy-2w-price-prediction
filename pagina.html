@@ -22,9 +22,10 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--surface); color: var(--text);
          font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 900px; margin: 0 auto; padding: 16px 14px 60px; }
+  main { max-width: 900px; margin: 0 auto; padding: 14px 14px 90px; }
+  header > * { max-width: 900px; margin-left: auto; margin-right: auto; }
   h1 { font-size: 20px; margin: 0 0 2px; }
-  h2 { font-size: 16px; margin: 28px 0 8px; }
+  h2 { font-size: 16px; margin: 20px 0 8px; }
   .sub { color: var(--text-2); font-size: 13px; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 14px; }
   .tile { background: var(--surface-2); border-radius: 10px; padding: 10px 12px; }
@@ -52,34 +53,58 @@
   .dia { border-bottom: 1px solid var(--line); padding: 8px 0; font-size: 13.5px; }
   .dia .f { font-weight: 600; }
   .vacio { color: var(--text-2); font-size: 13.5px; padding: 6px 0; }
+  header { position: sticky; top: 0; z-index: 5; background: var(--surface); padding: 12px 14px 8px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 18px; }
+  main { padding-bottom: 90px; }
+  .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; background: var(--surface);
+          border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  .tabs button { flex: 1; background: none; border: 0; color: var(--text-2); font: inherit; font-size: 12px;
+                 padding: 8px 0 10px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .tabs .ic { font-size: 20px; filter: grayscale(1); opacity: .6; }
+  .tabs button.on { color: var(--s1); font-weight: 600; }
+  .tabs button.on .ic { filter: none; opacity: 1; }
+  .seg { display: flex; background: var(--surface-2); border-radius: 10px; padding: 3px; margin: 4px 0 12px; }
+  .seg button { flex: 1; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 14px; padding: 7px 0; border-radius: 8px; }
+  .seg button.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px #0002; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-<main>
-  <h1>APP PREDICTIVA — cuenta de práctica</h1>
+<header>
+  <h1>APP PREDICTIVA</h1>
   <div class="sub" id="sub">Cargando…</div>
+</header>
+<main>
+  <section class="vista" id="v-resumen">
+    <div class="tiles" id="tiles"></div>
+    <h2>Cuenta vs el mismo dinero en SPY</h2>
+    <div class="leyenda"><span><i style="background:var(--s1)"></i>Cuenta</span><span><i style="background:var(--s2)"></i>Mismo dinero en SPY</span></div>
+    <div id="graf"><div id="tip"></div></div>
+  </section>
 
-  <div class="tiles" id="tiles"></div>
+  <section class="vista" id="v-acciones" hidden>
+    <div class="seg" data-grupo="acc"><button data-sub="pos" class="on">Tengo hoy</button><button data-sub="cerr">Vendidas</button></div>
+    <div class="scroll sub-v" id="pos"></div>
+    <div class="scroll sub-v" id="cerr" hidden></div>
+  </section>
 
-  <h2>Valor de la cuenta vs el mismo dinero en SPY</h2>
-  <div class="leyenda"><span><i style="background:var(--s1)"></i>Cuenta</span><span><i style="background:var(--s2)"></i>Mismo dinero en SPY</span></div>
-  <div id="graf"><div id="tip"></div></div>
+  <section class="vista" id="v-carteras" hidden>
+    <div id="carts"></div>
+  </section>
 
-  <h2>Acciones que tengo hoy</h2>
-  <div class="scroll" id="pos"></div>
-
-  <h2>Carteras y próxima rotación</h2>
-  <div id="carts"></div>
-
-  <h2>Resultado por mes</h2>
-  <div class="scroll" id="meses"></div>
-
-  <h2>Acciones ya vendidas</h2>
-  <div class="scroll" id="cerr"></div>
-
-  <h2>Bitácora día a día</h2>
-  <div id="bit"></div>
+  <section class="vista" id="v-historial" hidden>
+    <div class="seg" data-grupo="his"><button data-sub="meses" class="on">Por mes</button><button data-sub="bit">Bitácora</button></div>
+    <div class="scroll sub-v" id="meses"></div>
+    <div class="sub-v" id="bit" hidden></div>
+  </section>
 </main>
+
+<nav class="tabs">
+  <button data-v="resumen" class="on"><span class="ic">📈</span>Resumen</button>
+  <button data-v="acciones"><span class="ic">💼</span>Acciones</button>
+  <button data-v="carteras"><span class="ic">🗂️</span>Carteras</button>
+  <button data-v="historial"><span class="ic">🗓️</span>Historial</button>
+</nav>
 
 <script>
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
@@ -90,6 +115,22 @@ const cls = x => (x > 0 ? "gana" : x < 0 ? "pierde" : "");
 const flecha = x => (x > 0 ? "▲ " : x < 0 ? "▼ " : "");
 const fdia = s => { const [a, m, d] = s.split("-"); return `${d}-${m}-${a}`; };
 const $ = id => document.getElementById(id);
+
+
+// pestañas (se recuerda la última abierta)
+function abrir(v) {
+  document.querySelectorAll(".vista").forEach(x => x.hidden = x.id !== "v-" + v);
+  document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
+  try { localStorage.setItem("pestana", v); } catch (e) {}
+  window.scrollTo(0, 0);
+  if (v === "resumen" && window._H) { const g = $("graf"); g.querySelectorAll("svg,.vacio").forEach(n => n.remove()); grafico(window._H); }
+}
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => abrir(b.dataset.v));
+document.querySelectorAll(".seg").forEach(g => g.querySelectorAll("button").forEach(b => b.onclick = () => {
+  g.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  g.parentElement.querySelectorAll(".sub-v").forEach(x => x.hidden = x.id !== b.dataset.sub);
+}));
+try { const p = localStorage.getItem("pestana"); if (p && document.getElementById("v-" + p)) abrir(p); } catch (e) {}
 
 fetch("datos.json?t=" + Date.now()).then(r => r.json()).then(pintar).catch(() => {
   $("sub").textContent = "Todavía no hay datos: aparecen después de la primera corrida del paper trading.";
@@ -113,6 +154,7 @@ function pintar(D) {
   $("tiles").innerHTML = tiles.map(([k, v, d]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`).join("");
 
   grafico(H);
+  window._H = H;
 
   // posiciones
   const P = D.posiciones || [];
