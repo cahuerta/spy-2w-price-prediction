@@ -1,7 +1,78 @@
 {
  "dias": {
   "2026-12-02": {
-   "ordenes": [],
+   "ordenes": [
+    {
+     "accion": "MU",
+     "lado": "compra",
+     "monto": 4291.08,
+     "tipo": "ajustar",
+     "motivo": "cuenta sin acciones"
+    },
+    {
+     "accion": "DELL",
+     "lado": "compra",
+     "monto": 4291.08,
+     "tipo": "ajustar",
+     "motivo": "cuenta sin acciones"
+    },
+    {
+     "accion": "WDC",
+     "lado": "compra",
+     "monto": 4291.08,
+     "tipo": "ajustar",
+     "motivo": "cuenta sin acciones"
+    },
+    {
+     "accion": "BE",
+     "lado": "compra",
+     "monto": 4291.08,
+     "tipo": "ajustar",
+     "motivo": "cuenta sin acciones"
+    },
+    {
+     "accion": "STX",
+     "lado": "compra",
+     "monto": 4291.08,
+     "tipo": "ajustar",
+     "motivo": "cuenta sin acciones"
+    },
+    {
+     "accion": "TTMI",
+     "lado": "compra",
+     "monto": 4291.08,
+     "tipo": "ajustar",
+     "motivo": "cuenta sin acciones"
+    },
+    {
+     "accion": "MKSI",
+     "lado": "compra",
+     "monto": 4291.08,
+     "tipo": "ajustar",
+     "motivo": "cuenta sin acciones"
+    },
+    {
+     "accion": "HPE",
+     "lado": "compra",
+     "monto": 4291.08,
+     "tipo": "ajustar",
+     "motivo": "cuenta sin acciones"
+    },
+    {
+     "accion": "KLIC",
+     "lado": "compra",
+     "monto": 4291.08,
+     "tipo": "ajustar",
+     "motivo": "cuenta sin acciones"
+    },
+    {
+     "accion": "TER",
+     "lado": "compra",
+     "monto": 4291.08,
+     "tipo": "ajustar",
+     "motivo": "cuenta sin acciones"
+    }
+   ],
    "dia": 1,
    "expo": 0.5,
    "rota_hoy": [],
