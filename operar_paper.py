@@ -326,6 +326,12 @@ def publicar_registro():
 
     key, secret = os.getenv("ALPACA_API_KEY"), os.getenv("ALPACA_SECRET_KEY")
     cli = TradingClient(key, secret, paper=True)
+    if REG.get("ordenes"):                      # esperar a que se completen las compras/ventas recién enviadas
+        import time
+        for _ in range(18):
+            if not cli.get_orders():
+                break
+            time.sleep(10)
     nyc = pd.Timestamp(datetime.now(vr.timezone.utc)).tz_convert("America/New_York")
     hoy = str(nyc.date())
     os.makedirs(CARPETA, exist_ok=True)
