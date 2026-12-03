@@ -1,5 +1,5 @@
 // Siempre busca lo más nuevo en internet; si no hay conexión, muestra lo último que se vio.
-const CACHE = "predictiva-v1";
+const CACHE = "predictiva-v2";
 self.addEventListener("install", e => self.skipWaiting());
 self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", e => {
