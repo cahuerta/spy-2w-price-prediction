@@ -49,7 +49,9 @@
   .filas div:last-child { border-bottom: 0; }
   .filas b { font-variant-numeric: tabular-nums; text-align: right; }
 
-  #graf { position: relative; }
+  .leyenda { display: flex; gap: 16px; font-size: 13px; color: var(--text-2); margin: 2px 0 4px; }
+  .leyenda i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  #graf { position: relative; margin-top: 8px; }
   #graf svg { display: block; width: 100%; height: auto; touch-action: pan-y; }
   #tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--line);
          border-radius: 8px; padding: 6px 9px; font-size: 13px; display: none; box-shadow: 0 2px 8px #0002;
@@ -104,8 +106,9 @@
 <main>
   <section class="vista" id="v-resumen">
     <div id="ver"></div>
-    <h2>¿Le gano al mercado? (día a día)</h2>
-    <div class="sub" style="margin-bottom:6px">Sobre la línea del cero: le voy ganando a SPY. Bajo el cero: voy perdiendo.</div>
+    <h2>Mi cuenta vs el mercado (desde el inicio)</h2>
+    <div class="leyenda"><span><i style="background:var(--s1)"></i>Mi cuenta</span><span><i style="background:var(--text-2)"></i>El mercado (SPY)</span></div>
+    <div class="sub" style="margin-bottom:6px">Verde entre las líneas: le voy ganando. Rojo: voy perdiendo. Toca el gráfico para ver cada día.</div>
     <div id="graf"><div id="tip"></div></div>
     <details id="detalle"><summary>Ver detalle</summary><div class="filas" id="filas"></div></details>
   </section>
@@ -266,50 +269,64 @@ function pintar(D) {
   }).join("") : `<div class="vacio">Sin registros aún.</div>`;
 }
 
-// gráfico de una sola línea: cuánto le gano (o pierdo) a SPY, en dólares
+// gráfico: mi cuenta vs el mercado, en % desde el inicio; verde entre ambas si voy ganando, rojo si voy perdiendo
 function grafico(H) {
   const box = $("graf");
   box.querySelectorAll("svg,.vacio").forEach(n => n.remove());
   if (H.length < 2) { box.insertAdjacentHTML("beforeend", `<div class="vacio">El gráfico aparece desde el segundo día.</div>`); return; }
-  const d = H.map(h => h.cuenta - h.spy);
-  const W = Math.max(300, box.clientWidth || 600), Ht = 200, m = { l: 52, r: 8, t: 10, b: 24 };
-  let hi = Math.max(0, ...d), lo = Math.min(0, ...d);
-  const minimo = (H[0].aportes || 1) * 0.01;               // escala mínima ±1% del capital
-  hi = Math.max(hi * 1.15, minimo); lo = Math.min(lo * 1.15, -minimo);
+  const c = H.map(h => (h.cuenta / h.aportes - 1) * 100), k = H.map(h => (h.spy / h.aportes - 1) * 100);
+  const W = Math.max(300, box.clientWidth || 600), Ht = 230, m = { l: 44, r: 12, t: 14, b: 26 };
+  // eje con números redondos
+  let lo = Math.min(0, ...c, ...k), hi = Math.max(0, ...c, ...k);
+  const rango = Math.max(hi - lo, 2), crudo = rango / 4;
+  const paso = [0.5, 1, 2, 2.5, 5, 10, 20, 25, 50].find(p => p >= crudo) || 100;
+  lo = Math.floor(lo / paso) * paso; hi = Math.ceil(hi / paso) * paso;
+  if (hi - lo < 2 * paso) hi = lo + 2 * paso;
+  const ticks = []; for (let v = lo; v <= hi + 1e-9; v += paso) ticks.push(+v.toFixed(2));
   const x = i => m.l + (W - m.l - m.r) * i / (H.length - 1), y = v => m.t + (Ht - m.t - m.b) * (hi - v) / (hi - lo);
-  const linea = d.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
-  const area = linea + `L${x(d.length - 1)},${y(0)}L${x(0)},${y(0)}Z`;
-  const nx = Math.min(4, H.length), xs = [...Array(nx)].map((_, k) => Math.round(k * (H.length - 1) / (nx - 1)));
-  const z = y(0);
-  box.insertAdjacentHTML("beforeend", `<svg viewBox="0 0 ${W} ${Ht}" role="img" aria-label="Diferencia contra SPY">
-    <defs><clipPath id="arriba"><rect x="0" y="0" width="${W}" height="${z}"/></clipPath>
-          <clipPath id="abajo"><rect x="0" y="${z}" width="${W}" height="${Ht - z}"/></clipPath></defs>
-    <path d="${area}" fill="var(--gana)" opacity=".18" clip-path="url(#arriba)"/>
-    <path d="${area}" fill="var(--pierde)" opacity=".18" clip-path="url(#abajo)"/>
-    <line x1="${m.l}" x2="${W - m.r}" y1="${z}" y2="${z}" stroke="var(--text-2)" stroke-width="1"/>
-    <text x="${m.l - 6}" y="${z + 4}" text-anchor="end" font-size="11" fill="var(--text-2)">$0</text>
-    <text x="${m.l - 6}" y="${y(hi) + 10}" text-anchor="end" font-size="11" fill="var(--gana)">+${usd0(hi).replace("$", "$")}</text>
-    <text x="${m.l - 6}" y="${y(lo) - 2}" text-anchor="end" font-size="11" fill="var(--pierde)">${usd0(lo)}</text>
-    ${xs.map((i, k) => `<text x="${x(i)}" y="${Ht - 6}" text-anchor="${k === 0 ? "start" : k === xs.length - 1 ? "end" : "middle"}" font-size="11" fill="var(--text-2)">${fcorta(H[i].f)}</text>`).join("")}
-    <path d="${linea}" fill="none" stroke="var(--text)" stroke-width="2" stroke-linejoin="round"/>
+  const fmt = v => (v > 0 ? "+" : "") + (Number.isInteger(v) ? v : v.toFixed(1).replace(".", ",")) + "%";
+  // relleno entre las dos líneas, por tramo: verde si la cuenta va arriba, rojo si va abajo
+  let relleno = "";
+  for (let i = 0; i < H.length - 1; i++) {
+    const d0 = c[i] - k[i], d1 = c[i + 1] - k[i + 1];
+    const tramo = (x0, a0, b0, x1, a1, b1, col) =>
+      `<path d="M${x0},${y(a0)}L${x1},${y(a1)}L${x1},${y(b1)}L${x0},${y(b0)}Z" fill="${col}" opacity=".22"/>`;
+    if (d0 * d1 >= 0) relleno += tramo(x(i), c[i], k[i], x(i + 1), c[i + 1], k[i + 1], (d0 + d1) >= 0 ? "var(--gana)" : "var(--pierde)");
+    else {                                   // se cruzan dentro del tramo
+      const t = d0 / (d0 - d1), xm = x(i) + (x(i + 1) - x(i)) * t, vm = c[i] + (c[i + 1] - c[i]) * t;
+      relleno += tramo(x(i), c[i], k[i], xm, vm, vm, d0 > 0 ? "var(--gana)" : "var(--pierde)");
+      relleno += tramo(xm, vm, vm, x(i + 1), c[i + 1], k[i + 1], d1 > 0 ? "var(--gana)" : "var(--pierde)");
+    }
+  }
+  const linea = arr => arr.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  const puntos = (arr, col) => H.length <= 40 ? arr.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="3.5" fill="${col}" stroke="var(--surface)" stroke-width="1.5"/>`).join("") : "";
+  const nx = Math.min(4, H.length), xs = [...Array(nx)].map((_, j) => Math.round(j * (H.length - 1) / (nx - 1)));
+  const n = H.length - 1;
+  box.insertAdjacentHTML("beforeend", `<svg viewBox="0 0 ${W} ${Ht}" role="img" aria-label="Mi cuenta contra el mercado, en porcentaje">
+    ${ticks.map(v => `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="${v === 0 ? 1.5 : 1}"/>
+      <text x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--text-2)">${fmt(v)}</text>`).join("")}
+    ${xs.map((i, j) => `<text x="${x(i)}" y="${Ht - 7}" text-anchor="${j === 0 ? "start" : j === xs.length - 1 ? "end" : "middle"}" font-size="11" fill="var(--text-2)">${fcorta(H[i].f)}</text>`).join("")}
+    ${relleno}
+    <path d="${linea(k)}" fill="none" stroke="var(--text-2)" stroke-width="2" stroke-linejoin="round"/>
+    <path d="${linea(c)}" fill="none" stroke="var(--s1)" stroke-width="2.5" stroke-linejoin="round"/>
+    ${puntos(k, "var(--text-2)")}${puntos(c, "var(--s1)")}
     <line id="cx" y1="${m.t}" y2="${Ht - m.b}" stroke="var(--text-2)" stroke-width="1" visibility="hidden"/>
-    <circle id="p1" r="4.5" fill="var(--text)" stroke="var(--surface)" stroke-width="2" visibility="hidden"/>
   </svg>`);
   const s = box.querySelector("svg"), tip = $("tip");
   const mover = ev => {
     const r = s.getBoundingClientRect(), px = (ev.clientX - r.left) * W / r.width;
-    const i = Math.max(0, Math.min(H.length - 1, Math.round((px - m.l) / (W - m.l - m.r) * (H.length - 1))));
-    const p = s.querySelector("#p1"), c = s.querySelector("#cx");
-    p.setAttribute("cx", x(i)); p.setAttribute("cy", y(d[i])); p.setAttribute("visibility", "visible");
-    c.setAttribute("x1", x(i)); c.setAttribute("x2", x(i)); c.setAttribute("visibility", "visible");
-    tip.innerHTML = `<b>${fcorta(H[i].f)}</b>: <span class="${cls(d[i])}">${d[i] >= 0 ? "le gano" : "pierdo"} ${usd0(Math.abs(d[i]))}</span>`;
+    const i = Math.max(0, Math.min(n, Math.round((px - m.l) / (W - m.l - m.r) * n)));
+    const cl = s.querySelector("#cx"); cl.setAttribute("x1", x(i)); cl.setAttribute("x2", x(i)); cl.setAttribute("visibility", "visible");
+    const dif = H[i].cuenta - H[i].spy;
+    tip.innerHTML = `<b>${fcorta(H[i].f)}</b><br><span style="color:var(--s1)">●</span> Mi cuenta ${pct(c[i])}<br><span style="color:var(--text-2)">●</span> Mercado ${pct(k[i])}` +
+      `<br><span class="${cls(dif)}">${dif >= 0 ? "Le gano" : "Pierdo"} ${usd0(Math.abs(dif))}</span>`;
     tip.style.display = "block";
     const lx = x(i) * r.width / W;
     tip.style.left = Math.min(Math.max(lx - tip.offsetWidth / 2, 0), r.width - tip.offsetWidth) + "px";
-    tip.style.top = "-30px";
+    tip.style.top = "-70px";
   };
   s.addEventListener("pointermove", mover); s.addEventListener("pointerdown", mover);
-  s.addEventListener("pointerleave", () => { tip.style.display = "none"; s.querySelectorAll("#p1,#cx").forEach(n => n.setAttribute("visibility", "hidden")); });
+  s.addEventListener("pointerleave", () => { tip.style.display = "none"; s.querySelector("#cx").setAttribute("visibility", "hidden"); });
 }
 </script>
 </body>
