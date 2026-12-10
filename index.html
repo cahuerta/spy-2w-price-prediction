@@ -176,18 +176,17 @@ function pintar(D) {
   $("sub").textContent = `Actualizado ${D.actualizado.replace(" (hora Chile)", "")} · desde el ${fdia(D.inicio)}`;
 
   // --- resumen ---
-  const estado = Math.abs(dif) < 1 ? "igual" : dif > 0 ? "bien" : "mal";
-  $("ver").innerHTML = `<div class="veredicto ${estado}">
+  const yo = Math.abs(gan) < 1 ? "igual" : gan > 0 ? "bien" : "mal";
+  $("ver").innerHTML = `<div class="veredicto ${yo}">
       <div class="t">Desde el ${fcorta(D.inicio)}</div>
-      <div class="g ${cls(dif)}">${estado === "bien" ? "Vas GANANDO al mercado" : estado === "mal" ? "Vas PERDIENDO contra el mercado" : "Vas empatado con el mercado"}</div>
-      <div class="m ${cls(dif)}">${usd0(dif)}</div>
-      <div class="t">de diferencia contra haber comprado SPY</div></div>
-    <div class="tres">
-      <div><div class="k">Mi cuenta</div><div class="v ${cls(rc)}">${pct(rc)}</div></div>
-      <div><div class="k">El mercado</div><div class="v ${cls(rs)}">${pct(rs)}</div></div>
-      <div><div class="k">Días</div><div class="v">${dias} <span class="sub">de ~${DIAS_PARA_CONCLUIR}</span></div></div>
+      <div class="g ${cls(gan)}">${yo === "bien" ? "GANASTE" : yo === "mal" ? "PERDISTE" : "Estás igual"}</div>
+      <div class="m ${cls(gan)}">${usd0(Math.abs(gan))} <span style="font-size:20px">(${pct(rc)})</span></div>
+      <div class="t">Empezaste con ${usd0(ult.aportes)} · hoy tienes <b>${usd0(ult.cuenta)}</b></div></div>
+    <div class="tres" style="grid-template-columns:1fr 1fr">
+      <div><div class="k">El mercado (SPY) en el mismo tiempo</div><div class="v ${cls(rs)}">${pct(rs)}</div></div>
+      <div><div class="k">${dif >= 0 ? "Le vas ganando al mercado" : "Vas perdiendo contra el mercado"}</div><div class="v ${cls(dif)}">${usd0(Math.abs(dif))}</div></div>
     </div>
-    <div class="aviso">${dias < DIAS_PARA_CONCLUIR ? `Aún es muy pronto para sacar conclusiones (faltan ~${DIAS_PARA_CONCLUIR - dias} días hábiles).` : "Ya hay suficientes días para sacar conclusiones."}</div>`;
+    <div class="aviso">Llevas ${dias} días hábiles. ${dias < DIAS_PARA_CONCLUIR ? `Para sacar conclusiones faltan ~${DIAS_PARA_CONCLUIR - dias}.` : "Ya hay suficientes días para sacar conclusiones."}</div>`;
 
   const enAcc = (D.posiciones || []).reduce((t, p) => t + (p.valor || 0), 0);
   const noRe = (D.posiciones || []).reduce((t, p) => t + (p.ganancia || 0), 0);
