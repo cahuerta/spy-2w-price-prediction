@@ -110,6 +110,12 @@
     2
    ],
    "motivo": "rota la cartera 2"
+  },
+  "2026-12-11": {
+   "ordenes": [],
+   "dia": 8,
+   "expo": 0.5,
+   "rota_hoy": []
   }
  },
  "carteras": [
