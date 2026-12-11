@@ -110,7 +110,7 @@ def plan_red():
         else:
             pos = c.index.get_loc(sesiones[n])
             previo[j] = c.index[max(pos - 1, 0)]
-    return n_hoy, rota_hoy, previo, float(expo[-1]), float(expo[-2]), c[vr.BENCH]
+    return n_hoy, rota_hoy, previo, ult, float(expo[-1]), float(expo[-2]), c[vr.BENCH]
 
 
 def objetivo_red(previo, expo_hoy):
@@ -171,11 +171,17 @@ def correr():
     pendientes = cli.get_orders()          # órdenes abiertas (aún sin ejecutar)
 
     if args.estrategia == "red":
-        n_hoy, rota_hoy, previo, expo_hoy, expo_ayer, spy = plan_red()
+        n_hoy, rota_hoy, previo, ult, expo_hoy, expo_ayer, spy = plan_red()
+        # rotaciones que tocaban y no se hicieron (p. ej. GitHub corrió tarde y no se mandó nada): se hacen ahora
+        hechas = rotaciones_hechas()
+        atrasadas = [j for j in range(PARTES) if posiciones and j not in rota_hoy and ult[j] > hechas.get(str(j), 0)]
+        rotan = sorted(set(rota_hoy) | set(atrasadas))
         motivo = ("forzado" if args.forzar else "cuenta sin acciones" if not posiciones else
-                  f"rota la cartera {', '.join(str(j + 1) for j in rota_hoy)}" if rota_hoy else
+                  f"rota la cartera {', '.join(str(j + 1) for j in rotan)}"
+                  + (" (pendiente de un día anterior)" if atrasadas else "") if rotan else
                   "cambió el filtro de mercado" if expo_hoy != expo_ayer else "")
-        REG.update(estrategia="red", dia=n_hoy, expo=expo_hoy, spy=spy, rota_hoy=[j + 1 for j in rota_hoy],
+        REG.update(estrategia="red", dia=n_hoy, expo=expo_hoy, spy=spy, rota_hoy=[j + 1 for j in rotan],
+                   abierto=abierto, ult={str(j): ult[j] for j in range(PARTES)},
                    proxima={j + 1: ((-(n_hoy - 7 * j)) % CADA) or CADA for j in range(PARTES)})
         print("\n" + "=" * 70)
         print(f"PAPER TRADING — red grande 21d + filtro de mercado — día hábil {n_hoy} desde {ANCLA}")
@@ -184,7 +190,7 @@ def correr():
               f"mercado {'ABIERTO' if abierto else 'cerrado'} | filtro de mercado: invertir {expo_hoy * 100:.0f}%")
         for j in range(PARTES):
             print(f"  Cartera {j + 1}: decide con datos del {previo[j].date()}"
-                  + ("  <- rota hoy" if j in rota_hoy else ""))
+                  + ("  <- rota hoy" if j in rota_hoy else "  <- rotación pendiente: se hace hoy" if j in atrasadas else ""))
         print("\nPosiciones actuales:")
         for sym, mv in sorted(posiciones.items(), key=lambda x: -x[1]):
             print(f"  {sym:<6} {mv:>11,.2f} USD ({mv / equity * 100:4.1f}%)")
@@ -192,6 +198,7 @@ def correr():
             print("  (ninguna)")
         if not motivo:
             print("\nHoy no toca operar (ninguna cartera rota y el filtro de mercado no cambió).")
+            REG["rotaciones_ok"] = True
             return
         if pendientes and not args.forzar:
             print(f"\nHay {len(pendientes)} órdenes pendientes; no se recalcula hoy.")
@@ -287,9 +294,14 @@ def ejecutar_ordenes(args, cli, equity, posiciones, objetivo, pendientes, abiert
     if pendientes:
         print(f"\nHay {len(pendientes)} órdenes pendientes de una corrida anterior; no se mandan más hoy.")
         return
-    if args.solo_mostrar or not abierto:
-        print("\nNo se mandaron órdenes (" + ("solo mostrar" if args.solo_mostrar else "mercado cerrado") + ").")
+    if args.solo_mostrar:
+        print("\nNo se mandaron órdenes (solo mostrar).")
         return
+    if not abierto:
+        # GitHub a veces corre horas tarde, con la bolsa cerrada: Alpaca deja las órdenes en cola y las
+        # ejecuta en la próxima apertura (así no se pierde una rotación)
+        print("\nBolsa cerrada: las órdenes quedan en cola y se ejecutan en la próxima apertura.")
+    errores = 0
     for sym, monto, tipo in ordenes:
         try:
             if tipo == "cerrar":
@@ -303,10 +315,22 @@ def ejecutar_ordenes(args, cli, equity, posiciones, objetivo, pendientes, abiert
                 {"accion": sym, "lado": "compra" if monto > 0 else "venta", "monto": round(abs(monto), 2),
                  "tipo": "salir" if tipo == "cerrar" else "ajustar", "motivo": REG.get("motivo", "")})
         except Exception as e:  # noqa: BLE001
+            errores += 1
             print(f"  ERROR en {sym}: {e}")
+    REG["rotaciones_ok"] = errores == 0      # si algo falló, la próxima corrida lo reintenta
 
 
 CARPETA = "registro"   # rama 'registro' (la publica GitHub Pages): index.html + bitacora.json + datos.json
+
+
+def rotaciones_hechas():
+    """Última rotación ejecutada de cada cartera (sesión desde el ancla), guardada en la bitácora."""
+    import json
+    ruta = os.path.join(CARPETA, "bitacora.json")
+    try:
+        return json.load(open(ruta)).get("rotaciones", {})
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def _num(x):
@@ -326,7 +350,7 @@ def publicar_registro():
 
     key, secret = os.getenv("ALPACA_API_KEY"), os.getenv("ALPACA_SECRET_KEY")
     cli = TradingClient(key, secret, paper=True)
-    if REG.get("ordenes"):                      # esperar a que se completen las compras/ventas recién enviadas
+    if REG.get("ordenes") and REG.get("abierto"):   # esperar a que se completen las compras/ventas recién enviadas
         import time
         for _ in range(18):
             if not cli.get_orders():
@@ -349,6 +373,8 @@ def publicar_registro():
         bit["carteras"], bit["carteras_desde"] = REG["carteras"], hoy
     if REG.get("modelo"):
         bit["modelo"] = REG["modelo"]
+    if REG.get("rotaciones_ok") and REG.get("ult"):      # cada cartera queda al día con su última rotación
+        bit["rotaciones"] = dict(REG["ult"])
 
     # --- operaciones ejecutadas (se acumulan por id, así no se pierden aunque Alpaca limite la consulta) ---
     desde = max(pd.Timestamp(ANCLA), pd.Timestamp(nyc.date()) - pd.Timedelta(days=45))
