@@ -113,25 +113,32 @@ def plan_red():
     return n_hoy, rota_hoy, previo, ult, float(expo[-1]), float(expo[-2]), c[vr.BENCH]
 
 
-def objetivo_red(previo, expo_hoy):
-    """Pesos objetivo: 3 carteras de 10 acciones (las de mejor puntaje de la red el día que rotó
-    cada una), cada una con 1/3 del dinero, todo multiplicado por la exposición del filtro de mercado."""
-    import torch
-    if not os.path.exists("modelo_red.pt"):
-        sys.exit("No hay modelo entrenado (modelo_red.pt). Corre primero 'Entrenar red (producción)'.")
-    ck = torch.load("modelo_red.pt", weights_only=False)
-    REG["modelo"] = str(ck["entrenado_hasta"])
-    print(f"Modelo: entrenado con datos hasta {ck['entrenado_hasta']} ({len(ck['estados'])} redes, "
-          f"{len(ck['acciones'])} acciones).")
-    a = vr.crear_parser().parse_args(["--years", "3", "--refresh", "--sin-noticias", "--horizontes",
-                                      ",".join(str(h) for h in ck["horizontes"])])
-    p, tk, F, Y, R, spyR, fechas = vr.preparar(a)
-    filas = {j: fechas.get_loc(d) if d in fechas else len(fechas) - 1 for j, d in previo.items()}
-    nombres, sc = vr.puntajes_red(ck, F, tk, list(filas.values()))
+def objetivo_red(previo, expo_hoy, recalcular, guardadas):
+    """Pesos objetivo: 3 carteras de 10 acciones, cada una con 1/3 del dinero, todo multiplicado por la
+    exposición del filtro de mercado. Igual que en la validación, cada cartera mantiene sus acciones hasta
+    su propia rotación: solo se recalculan con la red las carteras de 'recalcular'; las demás quedan con
+    las acciones guardadas en la bitácora ('guardadas': {cartera: (fecha de datos, acciones)})."""
+    calc = {j: d for j, d in previo.items() if j in recalcular or j not in guardadas}
+    elegidas = {j: guardadas[j] for j in previo if j not in calc}
+    if calc:
+        import torch
+        if not os.path.exists("modelo_red.pt"):
+            sys.exit("No hay modelo entrenado (modelo_red.pt). Corre primero 'Entrenar red (producción)'.")
+        ck = torch.load("modelo_red.pt", weights_only=False)
+        REG["modelo"] = str(ck["entrenado_hasta"])
+        print(f"Modelo: entrenado con datos hasta {ck['entrenado_hasta']} ({len(ck['estados'])} redes, "
+              f"{len(ck['acciones'])} acciones).")
+        a = vr.crear_parser().parse_args(["--years", "3", "--refresh", "--sin-noticias", "--horizontes",
+                                          ",".join(str(h) for h in ck["horizontes"])])
+        p, tk, F, Y, R, spyR, fechas = vr.preparar(a)
+        filas = {j: fechas.get_loc(d) if d in fechas else len(fechas) - 1 for j, d in calc.items()}
+        nombres, sc = vr.puntajes_red(ck, F, tk, list(filas.values()))
+        for (j, fila), puntos in zip(filas.items(), sc):
+            elegidas[j] = (fechas[fila].date(), [nombres[i] for i in np.argsort(-puntos)[:K]])
     objetivo, carts = {}, []
-    for (j, fila), puntos in zip(filas.items(), sc):
-        top = [nombres[i] for i in np.argsort(-puntos)[:K]]
-        carts.append((j + 1, fechas[fila].date(), top))
+    for j in sorted(elegidas):
+        d, top = elegidas[j]
+        carts.append((j + 1, d, list(top)))
         for t in top:
             objetivo[t] = objetivo.get(t, 0.0) + expo_hoy / (K * PARTES)
     return objetivo, carts
@@ -204,7 +211,14 @@ def correr():
             print(f"\nHay {len(pendientes)} órdenes pendientes; no se recalcula hoy.")
             return
         print(f"\n¿Ajustar hoy? SÍ ({motivo}). Calculando con la red...")
-        objetivo, carts = objetivo_red(previo, expo_hoy)
+        # cada cartera mantiene sus acciones hasta su propia rotación (como en la validación); se recalculan
+        # todas solo si la cuenta está vacía o se fuerza
+        guardadas = {c["n"] - 1: (c["datos"], c["acciones"]) for c in carteras_guardadas()}
+        recalcular = set(range(PARTES)) if (args.forzar or not posiciones) else set(rotan)
+        if guardadas and recalcular != set(range(PARTES)):
+            print("Carteras que se recalculan hoy: " + (", ".join(str(j + 1) for j in sorted(recalcular)) or "ninguna")
+                  + " (las demás mantienen sus acciones hasta su rotación)")
+        objetivo, carts = objetivo_red(previo, expo_hoy, recalcular, guardadas)
         REG["motivo"] = motivo
         REG["carteras"] = [{"n": j, "datos": str(d), "acciones": list(accs)} for j, d, accs in carts]
         print("\nCarteras (cada una con 1/3 del dinero invertido):")
@@ -323,6 +337,15 @@ def ejecutar_ordenes(args, cli, equity, posiciones, objetivo, pendientes, abiert
 CARPETA = "registro"   # rama 'registro' (la publica GitHub Pages): index.html + bitacora.json + datos.json
 
 
+def carteras_guardadas():
+    """Acciones de cada cartera tal como quedaron en su última rotación (bitácora)."""
+    import json
+    try:
+        return json.load(open(os.path.join(CARPETA, "bitacora.json"))).get("carteras", [])
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def rotaciones_hechas():
     """Última rotación ejecutada de cada cartera (sesión desde el ancla), guardada en la bitácora."""
     import json
@@ -369,7 +392,7 @@ def publicar_registro():
         ent["ordenes"] += REG["ordenes"]
     if REG.get("motivo") and (REG.get("ordenes") or not ent.get("motivo")):
         ent["motivo"] = REG["motivo"]
-    if REG.get("carteras"):
+    if REG.get("carteras") and REG.get("rotaciones_ok"):   # solo si las órdenes se mandaron de verdad
         bit["carteras"], bit["carteras_desde"] = REG["carteras"], hoy
     if REG.get("modelo"):
         bit["modelo"] = REG["modelo"]
