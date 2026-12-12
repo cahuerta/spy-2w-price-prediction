@@ -119,6 +119,58 @@
     2
    ],
    "motivo": "rota la cartera 2 (pendiente de un día anterior)"
+  },
+  "2026-12-12": {
+   "ordenes": [
+    {
+     "accion": "MKSI",
+     "lado": "venta",
+     "monto": 1364.95,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 2 (pendiente de un día anterior)"
+    },
+    {
+     "accion": "KLIC",
+     "lado": "venta",
+     "monto": 1222.12,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 2 (pendiente de un día anterior)"
+    },
+    {
+     "accion": "TTMI",
+     "lado": "venta",
+     "monto": 1031.67,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 2 (pendiente de un día anterior)"
+    },
+    {
+     "accion": "P",
+     "lado": "compra",
+     "monto": 1363.5,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 2 (pendiente de un día anterior)"
+    },
+    {
+     "accion": "VRT",
+     "lado": "compra",
+     "monto": 1363.5,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 2 (pendiente de un día anterior)"
+    },
+    {
+     "accion": "LRCX",
+     "lado": "compra",
+     "monto": 1363.5,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 2 (pendiente de un día anterior)"
+    }
+   ],
+   "dia": 9,
+   "expo": 0.5,
+   "rota_hoy": [
+    2
+   ],
+   "motivo": "rota la cartera 2 (pendiente de un día anterior)"
   }
  },
  "carteras": [
@@ -140,18 +192,18 @@
   },
   {
    "n": 2,
-   "datos": "2026-11-30",
+   "datos": "2026-12-09",
    "acciones": [
-    "MU",
-    "DELL",
-    "WDC",
     "BE",
     "STX",
-    "TTMI",
-    "MKSI",
+    "P",
+    "DELL",
     "HPE",
-    "KLIC",
-    "TER"
+    "VRT",
+    "TER",
+    "WDC",
+    "MU",
+    "LRCX"
    ]
   },
   {
@@ -253,6 +305,11 @@
    "precio": 242.55
   }
  },
- "carteras_desde": "2026-12-02",
- "modelo": "2026-09-02"
+ "carteras_desde": "2026-12-12",
+ "modelo": "2026-09-02",
+ "rotaciones": {
+  "0": 0,
+  "1": 7,
+  "2": 0
+ }
 }
