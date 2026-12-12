@@ -115,7 +115,10 @@
    "ordenes": [],
    "dia": 8,
    "expo": 0.5,
-   "rota_hoy": []
+   "rota_hoy": [
+    2
+   ],
+   "motivo": "rota la cartera 2 (pendiente de un día anterior)"
   }
  },
  "carteras": [
@@ -250,6 +253,6 @@
    "precio": 242.55
   }
  },
- "carteras_desde": "2026-12-10",
+ "carteras_desde": "2026-12-11",
  "modelo": "2026-09-02"
 }
