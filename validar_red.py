@@ -1651,6 +1651,34 @@ def base_escalonada(S, t0, t1, k=10, cada=63, partes=3, sectores=None, max_secto
     return B
 
 
+def escalonada_stop(S, R, t0, t1, k=10, cada=21, partes=3, stop=None, sectores=None, max_sector=None):
+    """Igual que base_escalonada, con stop loss opcional: si una acción de una cartera cae más de 'stop'
+    (por ejemplo 0.15 = 15%) desde que esa cartera la compró, se vende y ese dinero queda en EFECTIVO
+    hasta la próxima rotación de esa cartera. Sin mirar el futuro: el día t solo se conocen los precios
+    de apertura hasta t (R[u] = apertura u / apertura u-1); la compra fue en la apertura t_s+1."""
+    T, N = S.shape
+    Rn = np.nan_to_num(R)
+    B = np.zeros((T, N + 1), dtype=np.float32)
+    paso = cada // partes
+    actuales = [list(elegir(S[t0], k, sectores, max_sector)) for _ in range(partes)]
+    valor = [np.ones(k) for _ in range(partes)]      # valor relativo de cada acción desde que se compró
+    vivas = [np.ones(k, dtype=bool) for _ in range(partes)]
+    compra = [t0] * partes
+    for t in range(t0, t1 + 1):
+        for j in range(partes):
+            if t > t0 and (t - t0 - j * paso) % cada == 0:
+                actuales[j] = list(elegir(S[t], k, sectores, max_sector))
+                valor[j], vivas[j], compra[j] = np.ones(len(actuales[j])), np.ones(len(actuales[j]), dtype=bool), t
+            elif stop and t >= compra[j] + 2:
+                idx = np.array(actuales[j])
+                valor[j] = valor[j] * (1 + Rn[t, idx])       # apertura de hoy / apertura de ayer
+                vivas[j] &= valor[j] > 1 - stop
+            for i, viva in zip(actuales[j], vivas[j]):
+                if viva:
+                    B[t, i] += 1.0 / (k * partes)
+    return B
+
+
 TOPE = 0.15   # máximo por acción en el gestor; lo que sobra queda en SPY
 BANDA = 0.02  # no se toca una acción si el cambio es menor a esto (2% del portafolio)
 
@@ -1838,6 +1866,16 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
         if h in PRED_RED:
             ph = np.nan_to_num(PRED_RED[h], nan=-9.0)
             llenar(f"red grande {h}d", lambda a, b, ph=ph, h=h: base_escalonada(ph, a, b, args.k, cada=h))
+            if h == 21:
+                # ideas a probar antes de pasarlas al paper trading: límite por sector y stop loss
+                llenar("red grande 21d máx 3/sector",
+                       lambda a, b, ph=ph: base_escalonada(ph, a, b, args.k, cada=21, sectores=sectores, max_sector=3))
+                for st in (0.10, 0.15, 0.20):
+                    llenar(f"red grande 21d stop {st * 100:.0f}%",
+                           lambda a, b, ph=ph, st=st: escalonada_stop(ph, R, a, b, args.k, cada=21, stop=st))
+                llenar("red grande 21d máx 3/sector + stop 15%",
+                       lambda a, b, ph=ph: escalonada_stop(ph, R, a, b, args.k, cada=21, stop=0.15,
+                                                           sectores=sectores, max_sector=3))
     # DOS REDES (calidad y crecimiento) + coordinador que reparte el dinero cada mes
     if 21 in PRED_CAL or 21 in PRED_CRE:
         Wc = np.zeros((T, N + 1))
