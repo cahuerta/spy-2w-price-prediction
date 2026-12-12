@@ -167,9 +167,7 @@
    ],
    "dia": 9,
    "expo": 0.5,
-   "rota_hoy": [
-    2
-   ],
+   "rota_hoy": [],
    "motivo": "rota la cartera 2 (pendiente de un día anterior)"
   }
  },
