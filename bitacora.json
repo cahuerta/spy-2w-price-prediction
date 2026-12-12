@@ -126,48 +126,48 @@
    "n": 1,
    "datos": "2026-11-30",
    "acciones": [
+    "MU",
+    "DELL",
+    "WDC",
     "BE",
     "STX",
-    "DELL",
-    "TER",
+    "TTMI",
+    "MKSI",
     "HPE",
-    "VRT",
-    "LQDA",
-    "WDC",
-    "MU",
-    "APH"
+    "KLIC",
+    "TER"
    ]
   },
   {
    "n": 2,
-   "datos": "2026-12-09",
+   "datos": "2026-11-30",
    "acciones": [
+    "MU",
+    "DELL",
+    "WDC",
     "BE",
     "STX",
-    "P",
-    "DELL",
+    "TTMI",
+    "MKSI",
     "HPE",
-    "VRT",
-    "TER",
-    "WDC",
-    "MU",
-    "LRCX"
+    "KLIC",
+    "TER"
    ]
   },
   {
    "n": 3,
    "datos": "2026-11-30",
    "acciones": [
+    "MU",
+    "DELL",
+    "WDC",
     "BE",
     "STX",
-    "DELL",
-    "TER",
+    "TTMI",
+    "MKSI",
     "HPE",
-    "VRT",
-    "LQDA",
-    "WDC",
-    "MU",
-    "APH"
+    "KLIC",
+    "TER"
    ]
   }
  ],
@@ -253,6 +253,6 @@
    "precio": 242.55
   }
  },
- "carteras_desde": "2026-12-11",
+ "carteras_desde": "2026-12-02",
  "modelo": "2026-09-02"
 }
