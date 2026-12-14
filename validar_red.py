@@ -1247,7 +1247,7 @@ def correr_walk_forward(F, Y, tr_list, gap, seeds, epochs, modelo="fila", frac=1
                 acum_b = np.zeros((len(d_te), len(sel), H))
                 for s_ in range(seeds):
                     t0 = time.time()
-                    net, ep, vl = entrenar_bloque(Fs, Yps, d_tr, d_va, seed=s_, epochs=epochs, frac=frac,
+                    net, ep, vl = entrenar_bloque(Fs, Yps, d_tr, d_va, seed=SEMILLA0 + s_, epochs=epochs, frac=frac,
                                                   objetivo=objetivo)
                     acum_b += predecir_bloque(net, Fs, d_te)
                     print(f"  tramo {k}/{len(tr_list)} [{nombre}] semilla {s_}: {len(d_tr)} días, "
@@ -1276,7 +1276,7 @@ def correr_walk_forward(F, Y, tr_list, gap, seeds, epochs, modelo="fila", frac=1
             acum_b = np.zeros((len(dias_te), N, H))
             for s in range(seeds):
                 t0 = time.time()
-                net, ep, vl = entrenar_bloque(Fn, Yp, dias_tr, dias_va, seed=s, epochs=epochs, frac=frac,
+                net, ep, vl = entrenar_bloque(Fn, Yp, dias_tr, dias_va, seed=SEMILLA0 + s, epochs=epochs, frac=frac,
                                               objetivo=objetivo)
                 acum_b += predecir_bloque(net, Fn, dias_te)
                 print(f"  tramo {k}/{len(tr_list)} semilla {s}: {len(dias_tr)} días de entrenamiento, "
@@ -1289,7 +1289,7 @@ def correr_walk_forward(F, Y, tr_list, gap, seeds, epochs, modelo="fila", frac=1
         acum = np.zeros((len(ts_te), H))
         for s in range(seeds):
             t0 = time.time()
-            net, ep, vl = entrenar(Fn, Ys, tr, va, seed=s, epochs=epochs)
+            net, ep, vl = entrenar(Fn, Ys, tr, va, seed=SEMILLA0 + s, epochs=epochs)
             acum += predecir(net, Fn, ts_te, ns_te)
             print(f"  tramo {k}/{len(tr_list)} semilla {s}: {len(tr[0])} muestras, "
                   f"mejor época {ep}, pérdida val {vl:.4f}, {time.time() - t0:.0f}s", flush=True)
@@ -1392,6 +1392,16 @@ def veredicto(por_tramo, st_neto, st_spy):
 # ----------------------------------------------------------------------------
 # PRINCIPAL
 # ----------------------------------------------------------------------------
+SEMILLA0 = 0   # primera semilla (con '--seeds 5@10' se usan las semillas 10..14)
+
+
+def leer_semillas(txt):
+    global SEMILLA0
+    n, _, base = str(txt).partition("@")
+    SEMILLA0 = int(base or 0)
+    return int(n)
+
+
 def crear_parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--demo", choices=["ruido", "senal", "cruzada", "calidad"],
@@ -1425,7 +1435,9 @@ def crear_parser():
     ap.add_argument("--k", type=int, default=10, help="acciones por lado en el portafolio")
     ap.add_argument("--cost-bps", type=float, default=5.0, help="costo por lado en puntos base (spread + slippage)")
     ap.add_argument("--borrow", type=float, default=0.01, help="costo anual de pedir prestadas acciones (0.01 = 1%%)")
-    ap.add_argument("--seeds", type=int, default=5, help="redes por tramo (se promedian)")
+    ap.add_argument("--seeds", type=leer_semillas, default="5",
+                    help="redes por tramo (se promedian); '5@10' = 5 redes empezando en la semilla 10 "
+                         "(para repetir la prueba con redes distintas)")
     ap.add_argument("--epochs", type=int, default=None,
                     help="máximo de épocas por red (por defecto 20 en fila, 60 en bloque)")
     ap.add_argument("--cache", default="barras_diarias.csv")
@@ -1786,12 +1798,12 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
         w_spy[N] = 1.0
         acum = np.zeros((b - a + 1, N + 1))
         for s in range(args.seeds):
-            torch.manual_seed(s)
+            torch.manual_seed(SEMILLA0 + s)
             net = crear_gestor(nf)
             opt = torch.optim.AdamW(net.parameters(), lr=3e-3, weight_decay=1e-3)
             mejor, estado, malas = np.inf, None, 0
             t0_ = time.time()
-            rng_s = np.random.default_rng(s)
+            rng_s = np.random.default_rng(SEMILLA0 + s)
             for ep in range(args.epochs or 40):
                 net.train()
                 for ini in rng_s.integers(t_ini, fit_fin - VENT - 2, size=N_VENT):
