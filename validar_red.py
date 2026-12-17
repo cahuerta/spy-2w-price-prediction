@@ -1874,6 +1874,12 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
     llenar(f"esc. máx {args.max_sector}/sector + filtro",
            lambda a, b: base_escalonada(S, a, b, args.k, sectores=sectores, max_sector=args.max_sector))
     llenar("trimestral sin filtro", lambda a, b: base_trimestral(S_sin, a, b, args.k))
+    # rebotes: la misma red ya aprende a 1, 3 y 5 días; ella decide qué acciones (p. ej. las que cayeron y
+    # cree que rebotan) y cuánto; se prueba cada plazo y la tabla dice cuál sirve
+    for h in (1, 3, 5):
+        if h in PRED_RED:
+            pr = np.nan_to_num(PRED_RED[h], nan=-9.0)
+            llenar(f"rebote {h}d (solo)", lambda a, b, pr=pr, h=h: base_escalonada(pr, a, b, 5, cada=h, partes=h))
     for h in (21, 63):
         if h in PRED_RED:
             ph = np.nan_to_num(PRED_RED[h], nan=-9.0)
@@ -1944,6 +1950,14 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
     if EXPO is not None:                        # las mismas, invirtiendo menos cuando el mercado está mal
         for nom in [n for n in filas if n.startswith(("escalonada + filtro", "red grande", "dos redes"))]:
             filas[nom + " + mercado"] = filas[nom] * EXPO[:, None]
+        # lo actual + rebotes con parte del efectivo que deja el filtro de mercado (si se invierte todo, no hay)
+        if "red grande 21d" in filas:
+            efectivo = (1 - EXPO)[:, None]
+            for h in (1, 3, 5):
+                if f"rebote {h}d (solo)" in filas:
+                    for frac, txt in ((0.25, "25%"), (1.0, "todo el")):
+                        filas[f"21d + mercado + rebote {h}d ({txt} efectivo)"] = (
+                            filas["red grande 21d"] * EXPO[:, None] + filas[f"rebote {h}d (solo)"] * efectivo * frac)
     con_sector = sum(x is not None for x in sectores)
     print("\n" + "=" * 78)
     print("RESULTADO GESTOR DIARIO (mismos días para todos; costo real de cada operación)")
