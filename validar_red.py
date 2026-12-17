@@ -1950,6 +1950,11 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
     if EXPO is not None:                        # las mismas, invirtiendo menos cuando el mercado está mal
         for nom in [n for n in filas if n.startswith(("escalonada + filtro", "red grande", "dos redes"))]:
             filas[nom + " + mercado"] = filas[nom] * EXPO[:, None]
+        # dos capas, cada una con su parte fija del dinero; el filtro de mercado se aplica a las dos
+        if "red grande 21d" in filas and "rebote 5d (solo)" in filas:
+            for p21 in (0.8, 0.7, 0.6, 0.5):
+                filas[f"capas {p21 * 100:.0f}% 21d / {(1 - p21) * 100:.0f}% rebote 5d + mercado"] = (
+                    (filas["red grande 21d"] * p21 + filas["rebote 5d (solo)"] * (1 - p21)) * EXPO[:, None])
         # lo actual + rebotes con parte del efectivo que deja el filtro de mercado (si se invierte todo, no hay)
         if "red grande 21d" in filas:
             efectivo = (1 - EXPO)[:, None]
