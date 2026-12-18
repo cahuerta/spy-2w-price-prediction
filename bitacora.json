@@ -187,6 +187,13 @@
    "dia": 12,
    "expo": 0.5,
    "rota_hoy": []
+  },
+  "2026-12-18": {
+   "ordenes": [],
+   "dia": 13,
+   "expo": 0.5,
+   "rota_hoy": [],
+   "motivo": "rebotes: rota la parte 1, 2, 3, 4, 5"
   }
  },
  "carteras": [
@@ -370,7 +377,7 @@
   }
  },
  "carteras_desde": "2026-12-12",
- "modelo": "2026-09-02",
+ "modelo": "2026-09-10",
  "rotaciones": {
   "0": 0,
   "1": 7,
