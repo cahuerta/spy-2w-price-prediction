@@ -197,7 +197,7 @@ function pintar(D) {
     ["Si hubiera comprado SPY tendría", usd(ult.spy)],
     ["En acciones", usd(enAcc)],
     ["En efectivo", usd(D.efectivo)],
-    ["Filtro de mercado", D.expo == null ? "—" : D.expo < 1 ? `invertir ${Math.round(D.expo * 100)}% (mercado débil)` : "invertir 100% (mercado normal)"],
+    ["Filtro de mercado", D.expo == null ? "—" : D.expo < 1 ? `mercado débil: carteras ${Math.round(D.expo * 100)}%, rebotes ${Math.round((1 - D.expo) * (D.uso_efectivo ?? 1) * 100)}%` : "mercado normal: carteras 100%"],
     ["Ganancia en acciones que tengo", `<span class="${cls(noRe)}">${usd(noRe, 1)}</span>`],
     ["Ganancia en acciones ya vendidas", `<span class="${cls(D.realizada)}">${usd(D.realizada, 1)}</span>`],
     ["Modelo entrenado con datos hasta", D.modelo ? fdia(D.modelo) : "—"],
@@ -244,7 +244,12 @@ function pintar(D) {
     explica + (iguales
       ? `<div class="cart"><b>Hoy las 3 carteras tienen las mismas 10 acciones</b><div class="sub">Partieron juntas; se irán diferenciando cuando cada una cambie.</div>${chips(C[0].acciones)}</div>`
       : C.map(c => `<div class="cart"><b>Cartera ${c.n}</b>${chips(c.acciones)}</div>`).join("")) +
-    `<h2>Próximos cambios</h2>${proximos}`;
+    `<h2>Próximos cambios</h2>${proximos}` +
+    `<h2>Rebotes (red 2)</h2><div class="explica">Cuando el mercado está débil, el efectivo que las carteras no usan va a
+      acciones que la red cree que van a rebotar en los próximos 5 días. Son 5 grupos de 5 acciones; cada día se
+      renueva un grupo. Con el mercado sano no hay rebotes: todo va a las carteras.</div>` +
+    ((D.rebotes || []).length ? D.rebotes.map(r => `<div class="cart"><b>Grupo ${r.p}</b> <span class="sub">· elegido con datos del ${fdia(r.datos)}</span>${chips(r.acciones)}</div>`).join("")
+      : `<div class="vacio">Sin rebotes por ahora.</div>`);
 
   // --- historial: por mes ---
   const M = {};

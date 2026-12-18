@@ -83,6 +83,8 @@ def es_inicio_mes(ultima_sesion):
 
 ANCLA = "2026-12-01"   # primer día del paper trading de la red (desde aquí se cuentan los días)
 CADA = 21              # cada cartera rota cada 21 días hábiles; hay 3, desfasadas 7 días
+PARTES_R, K_R, CADA_R = 5, 5, 5   # rebotes: 5 partes de 5 acciones; cada parte se mantiene 5 días (rota una por día)
+USO_EFECTIVO = 1.0     # parte del efectivo libre (lo que el filtro de mercado no invierte) que va a rebotes
 REG = {}              # lo que pasó en esta corrida (se guarda en la bitácora de la página)
 
 
@@ -113,14 +115,18 @@ def plan_red():
     return n_hoy, rota_hoy, previo, ult, float(expo[-1]), float(expo[-2]), c[vr.BENCH]
 
 
-def objetivo_red(previo, expo_hoy, recalcular, guardadas):
-    """Pesos objetivo: 3 carteras de 10 acciones, cada una con 1/3 del dinero, todo multiplicado por la
-    exposición del filtro de mercado. Igual que en la validación, cada cartera mantiene sus acciones hasta
-    su propia rotación: solo se recalculan con la red las carteras de 'recalcular'; las demás quedan con
-    las acciones guardadas en la bitácora ('guardadas': {cartera: (fecha de datos, acciones)})."""
+def objetivo_red(previo, expo_hoy, recalcular, guardadas, rebotes_calc, rebotes_guardados):
+    """Pesos objetivo de las dos redes:
+    - Carteras 21 días: 3 carteras de 10 acciones, cada una con 1/3 de lo que el filtro de mercado deja
+      invertir. Igual que en la validación, cada cartera mantiene sus acciones hasta su propia rotación: solo
+      se recalculan las de 'recalcular'; las demás quedan con las guardadas en la bitácora.
+    - Rebotes 5 días (pronóstico a 5 días de la misma red): usan el efectivo libre (1 - exposición) x
+      USO_EFECTIVO, en 5 partes de 5 acciones; cada parte se mantiene 5 días y cada día rota una.
+      'rebotes_calc' = partes que se eligen hoy; 'rebotes_guardados' = {parte: (sesión, fecha, acciones)}."""
     calc = {j: d for j, d in previo.items() if j in recalcular or j not in guardadas}
     elegidas = {j: guardadas[j] for j in previo if j not in calc}
-    if calc:
+    reb = {j: v for j, v in rebotes_guardados.items() if j not in rebotes_calc}
+    if calc or rebotes_calc:
         import torch
         if not os.path.exists("modelo_red.pt"):
             sys.exit("No hay modelo entrenado (modelo_red.pt). Corre primero 'Entrenar red (producción)'.")
@@ -131,17 +137,28 @@ def objetivo_red(previo, expo_hoy, recalcular, guardadas):
         a = vr.crear_parser().parse_args(["--years", "3", "--refresh", "--sin-noticias", "--horizontes",
                                           ",".join(str(h) for h in ck["horizontes"])])
         p, tk, F, Y, R, spyR, fechas = vr.preparar(a)
-        filas = {j: fechas.get_loc(d) if d in fechas else len(fechas) - 1 for j, d in calc.items()}
-        nombres, sc = vr.puntajes_red(ck, F, tk, list(filas.values()))
-        for (j, fila), puntos in zip(filas.items(), sc):
-            elegidas[j] = (fechas[fila].date(), [nombres[i] for i in np.argsort(-puntos)[:K]])
+        if calc:
+            filas = {j: fechas.get_loc(d) if d in fechas else len(fechas) - 1 for j, d in calc.items()}
+            nombres, sc = vr.puntajes_red(ck, F, tk, list(filas.values()))
+            for (j, fila), puntos in zip(filas.items(), sc):
+                elegidas[j] = (fechas[fila].date(), [nombres[i] for i in np.argsort(-puntos)[:K]])
+        if rebotes_calc:
+            nombres, sc = vr.puntajes_red(ck, F, tk, [len(fechas) - 1], h=CADA_R)
+            top = [nombres[i] for i in np.argsort(-sc[0])[:K_R]]
+            for j, n in rebotes_calc.items():
+                reb[j] = (n, fechas[-1].date(), top)
     objetivo, carts = {}, []
     for j in sorted(elegidas):
         d, top = elegidas[j]
         carts.append((j + 1, d, list(top)))
         for t in top:
             objetivo[t] = objetivo.get(t, 0.0) + expo_hoy / (K * PARTES)
-    return objetivo, carts
+    libre = (1.0 - expo_hoy) * USO_EFECTIVO
+    if libre > 0:
+        for j in sorted(reb):
+            for t in reb[j][2]:
+                objetivo[t] = objetivo.get(t, 0.0) + libre / (K_R * PARTES_R)
+    return objetivo, carts, reb
 
 
 def main():
@@ -183,15 +200,26 @@ def correr():
         hechas = rotaciones_hechas()
         atrasadas = [j for j in range(PARTES) if posiciones and j not in rota_hoy and ult[j] > hechas.get(str(j), 0)]
         rotan = sorted(set(rota_hoy) | set(atrasadas))
+        # rebotes: solo si queda efectivo libre; cada día rota una parte (o todas las que estén atrasadas)
+        reb_guard = rebotes_guardados()
+        reb_toca = {}
+        if expo_hoy < 1 and USO_EFECTIVO > 0:
+            for j in range(PARTES_R):
+                ult_r = n_hoy - ((n_hoy - j) % CADA_R)
+                if j not in reb_guard or reb_guard[j][0] < ult_r or args.forzar:
+                    reb_toca[j] = ult_r
         motivo = ("forzado" if args.forzar else "cuenta sin acciones" if not posiciones else
                   f"rota la cartera {', '.join(str(j + 1) for j in rotan)}"
                   + (" (pendiente de un día anterior)" if atrasadas else "") if rotan else
                   "cambió el filtro de mercado" if expo_hoy != expo_ayer else "")
+        if reb_toca and not args.forzar:
+            motivo = (motivo + " + " if motivo else "") + (
+                f"rebotes: rota la parte {', '.join(str(j + 1) for j in sorted(reb_toca))}")
         REG.update(estrategia="red", dia=n_hoy, expo=expo_hoy, spy=spy, rota_hoy=[j + 1 for j in rotan],
                    abierto=abierto, ult={str(j): ult[j] for j in range(PARTES)},
                    proxima={j + 1: ((-(n_hoy - 7 * j)) % CADA) or CADA for j in range(PARTES)})
         print("\n" + "=" * 70)
-        print(f"PAPER TRADING — red grande 21d + filtro de mercado — día hábil {n_hoy} desde {ANCLA}")
+        print(f"PAPER TRADING — carteras 21d + rebotes 5d con el efectivo libre — día hábil {n_hoy} desde {ANCLA}")
         print("=" * 70)
         print(f"Cuenta paper: {equity:,.2f} USD | efectivo {float(cuenta.cash):,.2f} USD | "
               f"mercado {'ABIERTO' if abierto else 'cerrado'} | filtro de mercado: invertir {expo_hoy * 100:.0f}%")
@@ -203,8 +231,11 @@ def correr():
             print(f"  {sym:<6} {mv:>11,.2f} USD ({mv / equity * 100:4.1f}%)")
         if not posiciones:
             print("  (ninguna)")
+        libre = (1 - expo_hoy) * USO_EFECTIVO
+        print(f"  Rebotes: {libre * 100:.0f}% de la cuenta (efectivo libre)"
+              + (f"; hoy se eligen las partes {', '.join(str(j + 1) for j in sorted(reb_toca))}" if reb_toca else ""))
         if not motivo:
-            print("\nHoy no toca operar (ninguna cartera rota y el filtro de mercado no cambió).")
+            print("\nHoy no toca operar (ninguna cartera rota, no hay rebotes que renovar y el filtro de mercado no cambió).")
             REG["rotaciones_ok"] = True
             return
         if pendientes and not args.forzar:
@@ -218,9 +249,16 @@ def correr():
         if guardadas and recalcular != set(range(PARTES)):
             print("Carteras que se recalculan hoy: " + (", ".join(str(j + 1) for j in sorted(recalcular)) or "ninguna")
                   + " (las demás mantienen sus acciones hasta su rotación)")
-        objetivo, carts = objetivo_red(previo, expo_hoy, recalcular, guardadas)
+        reb_vivos = reb_guard if expo_hoy < 1 else {}       # con el mercado sano no hay rebotes
+        objetivo, carts, reb = objetivo_red(previo, expo_hoy, recalcular, guardadas, reb_toca, reb_vivos)
         REG["motivo"] = motivo
         REG["carteras"] = [{"n": j, "datos": str(d), "acciones": list(accs)} for j, d, accs in carts]
+        REG["rebotes"] = [{"p": j + 1, "n": n, "datos": str(d), "acciones": list(accs)}
+                          for j, (n, d, accs) in sorted(reb.items())]
+        if reb:
+            print(f"\nRebotes (cada parte {libre / PARTES_R * 100:.1f}% de la cuenta, se mantiene {CADA_R} días):")
+            for j, (n, d, accs) in sorted(reb.items()):
+                print(f"  Parte {j + 1} (datos del {d}): {', '.join(accs)}")
         print("\nCarteras (cada una con 1/3 del dinero invertido):")
         for j, d, accs in carts:
             print(f"  Cartera {j} (datos del {d}): {', '.join(accs)}")
@@ -346,6 +384,16 @@ def carteras_guardadas():
         return []
 
 
+def rebotes_guardados():
+    """Partes de rebotes vigentes (bitácora): {parte: (sesión en que se eligió, fecha de datos, acciones)}."""
+    import json
+    try:
+        r = json.load(open(os.path.join(CARPETA, "bitacora.json"))).get("rebotes", [])
+        return {x["p"] - 1: (x["n"], x["datos"], x["acciones"]) for x in r}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def rotaciones_hechas():
     """Última rotación ejecutada de cada cartera (sesión desde el ancla), guardada en la bitácora."""
     import json
@@ -394,6 +442,7 @@ def publicar_registro():
         ent["motivo"] = REG["motivo"]
     if REG.get("carteras") and REG.get("rotaciones_ok"):   # solo si las órdenes se mandaron de verdad
         bit["carteras"], bit["carteras_desde"] = REG["carteras"], hoy
+        bit["rebotes"] = REG.get("rebotes", [])
     if REG.get("modelo"):
         bit["modelo"] = REG["modelo"]
     if REG.get("rotaciones_ok") and REG.get("ult"):      # cada cartera queda al día con su última rotación
@@ -505,6 +554,7 @@ def publicar_registro():
              "inicio": ANCLA, "dia": REG.get("dia"), "expo": REG.get("expo"), "modelo": bit.get("modelo"),
              "efectivo": round(float(cuenta.cash), 2), "realizada": round(realizada, 2),
              "carteras": bit["carteras"], "carteras_desde": bit.get("carteras_desde"), "proxima": proxima,
+             "rebotes": bit.get("rebotes", []), "uso_efectivo": USO_EFECTIVO,
              "historia": historia, "posiciones": posiciones, "cerradas": cerradas[::-1],
              "bitacora": [dict(f=d, **v) for d, v in sorted(bit["dias"].items(), reverse=True)]}
     with open(os.path.join(CARPETA, "datos.json"), "w") as f:
