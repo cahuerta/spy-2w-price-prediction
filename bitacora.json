@@ -189,7 +189,43 @@
    "rota_hoy": []
   },
   "2026-12-18": {
-   "ordenes": [],
+   "ordenes": [
+    {
+     "accion": "MU",
+     "lado": "compra",
+     "monto": 8367.37,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 1, 2, 3, 4, 5"
+    },
+    {
+     "accion": "HPE",
+     "lado": "compra",
+     "monto": 8605.82,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 1, 2, 3, 4, 5"
+    },
+    {
+     "accion": "STX",
+     "lado": "compra",
+     "monto": 8707.04,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 1, 2, 3, 4, 5"
+    },
+    {
+     "accion": "DELL",
+     "lado": "compra",
+     "monto": 8756.74,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 1, 2, 3, 4, 5"
+    },
+    {
+     "accion": "BE",
+     "lado": "compra",
+     "monto": 8996.16,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 1, 2, 3, 4, 5"
+    }
+   ],
    "dia": 13,
    "expo": 0.5,
    "rota_hoy": [],
@@ -374,13 +410,115 @@
    "lado": "compra",
    "cant": 12.671036727,
    "precio": 107.606822
+  },
+  "c0df8117-e396-4861-a02b-afa3fd0ab981": {
+   "f": "2026-12-18",
+   "t": "2026-12-18 19:37:38.187064+00:00",
+   "accion": "MU",
+   "lado": "compra",
+   "cant": 10.444838347,
+   "precio": 801.1
+  },
+  "600d63ba-110f-4b63-9fe1-1a08207a55e8": {
+   "f": "2026-12-18",
+   "t": "2026-12-18 19:37:38.062835+00:00",
+   "accion": "HPE",
+   "lado": "compra",
+   "cant": 179.026627834,
+   "precio": 48.07
+  },
+  "7c2a3685-0b3c-4b28-86cf-b97fa33c3673": {
+   "f": "2026-12-18",
+   "t": "2026-12-18 19:37:39.800597+00:00",
+   "accion": "STX",
+   "lado": "compra",
+   "cant": 14.323128804,
+   "precio": 607.9
+  },
+  "89f9ce7b-a746-4fec-9ff7-b6f8d180aec5": {
+   "f": "2026-12-18",
+   "t": "2026-12-18 19:37:38.023825+00:00",
+   "accion": "DELL",
+   "lado": "compra",
+   "cant": 24.769411365,
+   "precio": 353.53
+  },
+  "3ee6ee26-8f80-4bde-8058-4e13502ebea6": {
+   "f": "2026-12-18",
+   "t": "2026-12-18 19:37:38.264485+00:00",
+   "accion": "BE",
+   "lado": "compra",
+   "cant": 42.769563563,
+   "precio": 210.34
   }
  },
- "carteras_desde": "2026-12-12",
+ "carteras_desde": "2026-12-18",
  "modelo": "2026-09-10",
  "rotaciones": {
   "0": 0,
   "1": 7,
   "2": 0
- }
+ },
+ "rebotes": [
+  {
+   "p": 1,
+   "n": 10,
+   "datos": "2026-12-17",
+   "acciones": [
+    "MU",
+    "HPE",
+    "STX",
+    "DELL",
+    "BE"
+   ]
+  },
+  {
+   "p": 2,
+   "n": 11,
+   "datos": "2026-12-17",
+   "acciones": [
+    "MU",
+    "HPE",
+    "STX",
+    "DELL",
+    "BE"
+   ]
+  },
+  {
+   "p": 3,
+   "n": 12,
+   "datos": "2026-12-17",
+   "acciones": [
+    "MU",
+    "HPE",
+    "STX",
+    "DELL",
+    "BE"
+   ]
+  },
+  {
+   "p": 4,
+   "n": 13,
+   "datos": "2026-12-17",
+   "acciones": [
+    "MU",
+    "HPE",
+    "STX",
+    "DELL",
+    "BE"
+   ]
+  },
+  {
+   "p": 5,
+   "n": 9,
+   "datos": "2026-12-17",
+   "acciones": [
+    "MU",
+    "HPE",
+    "STX",
+    "DELL",
+    "BE"
+   ]
+  }
+ ]
 }
