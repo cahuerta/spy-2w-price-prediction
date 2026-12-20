@@ -95,6 +95,9 @@ AL_DIA = None               # [días, acciones] tiene informe a la SEC de los ú
 PRECIO_OK = None            # [días, acciones] precio de al menos 5 USD
 FILTRO = None               # [días, acciones] pasa TODOS los filtros (lo que puede elegir la red)
 EXPO = None                 # [días] cuánto invertir según el filtro de mercado (1 = todo, 0.25 = poco)
+MACRO = "no"                # sociología económica: "no", "mercado" (red que predice SPY) o "todo" (+ filosofía)
+XMKT = None                 # [días, variables] economía y mercado, iguales para todas las acciones
+EXPO_RED = None             # [días] cuánto invertir según la red que predice SPY (solo en los tramos de prueba)
 PRED_RED = {}               # predicciones de la red grande por horizonte (para la tabla de mismos días)
 PRED_CAL = {}               # red del carril calidad
 PRED_CRE = {}               # red del carril crecimiento
@@ -833,7 +836,61 @@ def fund_demo(p, tickers):
     return datos, p["close"].copy()
 
 
-def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=None, noticias=None):
+# ----------------------------------------------------------------------------
+# SOCIOLOGÍA ECONÓMICA (FRED, Reserva Federal de St. Louis; gratis y sin clave)
+# ----------------------------------------------------------------------------
+# serie -> días que tarda en publicarse después de la fecha que mide (para no mirar el futuro)
+SERIES_FRED = {
+    "UMCSENT": 32,    # confianza del consumidor (U. de Michigan), mensual
+    "UNRATE": 38,     # desempleo, mensual (sale el primer viernes del mes siguiente)
+    "ICSA": 6,        # solicitudes iniciales de seguro de cesantía, semanal (sale el jueves siguiente)
+    "CPIAUCSL": 46,   # inflación (IPC), mensual
+    "T10Y2Y": 1,      # curva de tasas: 10 años menos 2 años, diaria
+    "DFF": 1,         # tasa de la Reserva Federal, diaria
+    "BAA10Y": 1,      # diferencia bonos de empresas (Baa) vs gobierno: miedo en el crédito, diaria
+}
+
+
+def descargar_fred(cache="fred_macro.csv", refresh=True):
+    """Baja las series de FRED. Cada valor queda fechado el día en que se PUBLICÓ (fecha + retraso)."""
+    import io
+    import requests
+    if os.path.exists(cache) and not refresh:
+        return pd.read_csv(cache, index_col=0, parse_dates=True)
+    cols = {}
+    for sid, lag in SERIES_FRED.items():
+        r = requests.get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}", timeout=60,
+                         headers={"User-Agent": "Mozilla/5.0"})
+        r.raise_for_status()
+        d = pd.read_csv(io.StringIO(r.text))
+        fechas = pd.to_datetime(d.iloc[:, 0]) + pd.Timedelta(days=lag)
+        cols[sid] = pd.Series(pd.to_numeric(d.iloc[:, 1], errors="coerce").values, index=fechas).dropna()
+        print(f"  FRED {sid}: {len(cols[sid])} datos, hasta {cols[sid].index[-1].date()}")
+    m = pd.DataFrame(cols).sort_index()
+    m.to_csv(cache)
+    return m
+
+
+def variables_macro(m, fechas):
+    """Variables de economía y sociedad en los días de bolsa (solo lo ya publicado ese día)."""
+    d = m.reindex(m.index.union(fechas)).ffill().reindex(fechas)
+
+    def z(x, n=756):                                     # qué tan alto está contra sus ~3 años previos
+        return (x - x.rolling(n, min_periods=250).mean()) / x.rolling(n, min_periods=250).std()
+
+    v = pd.DataFrame(index=fechas)
+    v["confianza"] = z(d["UMCSENT"])
+    v["desempleo_sube"] = d["UNRATE"] - d["UNRATE"].rolling(252, min_periods=120).min()   # estilo regla de Sahm
+    v["cesantia_anual"] = np.log(d["ICSA"].rolling(20, min_periods=5).mean() / d["ICSA"].shift(252))
+    v["inflacion"] = d["CPIAUCSL"] / d["CPIAUCSL"].shift(252) - 1
+    v["curva"] = d["T10Y2Y"]
+    v["tasa_6m"] = d["DFF"] - d["DFF"].shift(126)
+    v["credito"] = z(d["BAA10Y"])
+    v["credito_3m"] = d["BAA10Y"] - d["BAA10Y"].shift(63)
+    return v.replace([np.inf, -np.inf], np.nan).ffill().fillna(0.0)
+
+
+def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=None, noticias=None, macro=None):
     ctx = [x for x in CONTEXTO if x in p["close"].columns]
     o, h, l, c, v = (p[k][tickers + [BENCH] + ctx] for k in ("open", "high", "low", "close", "volume"))
     ret1 = np.log(c / c.shift(1))
@@ -907,6 +964,23 @@ def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=Non
         Ff, g = panel_fundamentales(fund, tickers, c.index, close_raw, insiders, noticias)
         F = np.concatenate([F, Ff], axis=2)
         GRUPOS = {nom: [NF_PRECIO + i for i in idx] for nom, idx in g.items()}
+    global XMKT
+    XMKT = None
+    if macro is not None:
+        vm = variables_macro(macro, c.index)
+        # mercado: tendencia y volatilidad de SPY y del índice de volatilidad (lo que ya mira la regla fija)
+        sp = c[BENCH]
+        vm["spy_20d"] = np.log(sp / sp.shift(20))
+        vm["spy_60d"] = np.log(sp / sp.shift(60))
+        vm["spy_vs_200"] = np.log(sp / sp.rolling(200, min_periods=120).mean())
+        vm["spy_vol20"] = ret1[BENCH].rolling(20, min_periods=10).std() * np.sqrt(252)
+        if "VIXY" in c.columns:
+            vm["vixy_vs_1a"] = np.log(c["VIXY"] / c["VIXY"].rolling(252, min_periods=120).mean())
+        XMKT = np.nan_to_num(vm.values.astype(np.float32))
+        if MACRO == "todo":                        # filosofía nueva dentro de la red que elige acciones
+            Fm = np.repeat(XMKT[:, None, :len(SERIES_FRED) + 1], N, axis=1)
+            GRUPOS["Sociedad y economía"] = list(range(F.shape[2], F.shape[2] + Fm.shape[2]))
+            F = np.concatenate([F, Fm.astype(np.float32)], axis=2)
 
     op = cols(o)
     spy_op = o[BENCH].values
@@ -1187,6 +1261,53 @@ def tramos(T, hmax):
     return out, gap
 
 
+def con_histeresis(crudo, dias=5):
+    """Solo cambia de nivel si el nivel nuevo se mantiene 'dias' seguidos (igual que la regla fija)."""
+    out = crudo.copy()
+    actual, racha = crudo[0], 0
+    for t in range(len(crudo)):
+        if crudo[t] != actual:
+            racha += 1
+            if racha >= dias:
+                actual, racha = crudo[t], 0
+        else:
+            racha = 0
+        out[t] = actual
+    return out
+
+
+def expo_red_mercado(tr_list, gap, h=21, lam=10.0):
+    """Red de mercado (uso 1): con la economía, la sociedad y la tendencia de SPY predice el retorno de SPY
+    a h días, y con eso decide cuánto invertir: 100% si espera que suba, 50% si espera que baje (mismos
+    niveles que la regla fija). Para cada tramo aprende SOLO con días anteriores al tramo (menos el
+    embargo), con todo el historial disponible antes (más ciclos). Modelo lineal con penalización (ridge):
+    pocas variables y pocos ciclos, así se evita que memorice."""
+    T = XMKT.shape[0]
+    y_all = SPY_FWD[:, HORIZONTES.index(h)]
+    pred = np.full(T, np.nan)
+    for a, b in tr_list:
+        tr = np.arange(252, max(252, a - gap))
+        tr = tr[np.isfinite(y_all[tr])]
+        if len(tr) < 250:
+            continue
+        mu, sd = XMKT[tr].mean(0), XMKT[tr].std(0) + 1e-9
+        X = (XMKT[tr] - mu) / sd
+        yc = y_all[tr] - y_all[tr].mean()
+        w = np.linalg.solve(X.T @ X + lam * len(tr) * np.eye(X.shape[1]) / 100, X.T @ yc)
+        te = np.arange(a, b + 1)
+        pred[te] = ((XMKT[te] - mu) / sd) @ w + y_all[tr].mean()
+    crudo = np.where(np.isnan(pred), np.nan, np.where(pred > 0, 1.0, 0.5))
+    expo = np.where(np.isnan(crudo), EXPO, crudo)
+    expo = con_histeresis(expo)
+    ok = np.isfinite(pred) & np.isfinite(y_all)
+    if ok.any():
+        acierto = ((pred[ok] > 0) == (y_all[ok] > 0)).mean()
+        print(f"\nRed de mercado (predice SPY a {h} días con economía y tendencia): acierta la dirección "
+              f"{acierto * 100:.0f}% de los días de prueba (SPY sube en {np.mean(y_all[ok] > 0) * 100:.0f}% de ellos); "
+              f"invertido en promedio {expo[ok].mean() * 100:.0f}% (regla fija: {EXPO[ok].mean() * 100:.0f}%)")
+    return expo
+
+
 def objetivo_relativo(Y):
     """Lo que la red aprende: cada día, qué acciones rinden más o menos que las demás.
     Se resta el promedio de ese día y se divide por la dispersión de ese día (puntaje z).
@@ -1416,6 +1537,9 @@ def crear_parser():
                     help="quedarse solo con las N acciones más líquidas (y de precio >= 10 USD); 0 = sin filtro")
     ap.add_argument("--frac", type=float, default=0.5,
                     help="fracción de días de entrenamiento usada por época en la red en bloque (acelera)")
+    ap.add_argument("--macro", type=str.lower, default="no", choices=["no", "mercado", "todo"],
+                    help="sociología económica (FRED): 'mercado' = red que predice SPY y decide cuánto invertir; "
+                         "'todo' = además como filosofía dentro de la red que elige acciones")
     ap.add_argument("--sin-relaciones", action="store_true",
                     help="no usar las variables de relación entre acciones (para comparar con y sin)")
     ap.add_argument("--objetivo", type=str.lower, choices=["alfa", "portafolio", "ranking"], default="portafolio",
@@ -1477,8 +1601,15 @@ def preparar(args):
                     print(f"Noticias: no se pudieron usar ({e}); esa capa queda fuera.")
             close_raw = a_paneles(descargar_alpaca(args.years, "barras_raw.csv", args.refresh, tickers,
                                                    raw=True))["close"]
+    global MACRO
+    MACRO = getattr(args, "macro", "no")
+    macro = None
+    if MACRO != "no":
+        print("Sociología económica: bajando datos de FRED...", flush=True)
+        macro = descargar_fred()           # si falla, se detiene aquí (no gastar horas sin estos datos)
     F, Y, R, spyR, fechas = construir(p, tickers, usar_rel=not args.sin_relaciones,
-                                      fund=fund, close_raw=close_raw, insiders=insiders, noticias=noticias)
+                                      fund=fund, close_raw=close_raw, insiders=insiders, noticias=noticias,
+                                      macro=macro)
     return p, tickers, F, Y, R, spyR, fechas
 
 
@@ -1555,6 +1686,9 @@ def main():
     if len(tr_list) < 2:
         sys.exit("Historial insuficiente para al menos 2 tramos de prueba. Usa más años.")
     print(f"{len(tr_list)} tramos de prueba (entrena {TRAIN_DAYS}d, prueba {TEST_DAYS}d, embargo {gap}d):")
+    global EXPO_RED
+    if XMKT is not None and EXPO is not None and 21 in HORIZONTES:
+        EXPO_RED = expo_red_mercado(tr_list, gap)
     for i, (a, b) in enumerate(tr_list, 1):
         print(f"  tramo {i}: {fechas[a].date()} a {fechas[b].date()}")
 
@@ -1950,6 +2084,13 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
     if EXPO is not None:                        # las mismas, invirtiendo menos cuando el mercado está mal
         for nom in [n for n in filas if n.startswith(("escalonada + filtro", "red grande", "dos redes"))]:
             filas[nom + " + mercado"] = filas[nom] * EXPO[:, None]
+        # red de mercado (sociología económica) en vez de la regla fija, y el promedio de las dos
+        if EXPO_RED is not None and "red grande 21d" in filas:
+            for txt, ex in (("red mercado", EXPO_RED), ("regla + red mercado", (EXPO + EXPO_RED) / 2)):
+                filas[f"21d + {txt}"] = filas["red grande 21d"] * ex[:, None]
+                if "rebote 5d (solo)" in filas:
+                    filas[f"21d + {txt} + rebote 5d (todo el efectivo)"] = (
+                        filas["red grande 21d"] * ex[:, None] + filas["rebote 5d (solo)"] * (1 - ex)[:, None])
         # dos capas, cada una con su parte fija del dinero; el filtro de mercado se aplica a las dos
         if "red grande 21d" in filas and "rebote 5d (solo)" in filas:
             for p21 in (0.8, 0.7, 0.6, 0.5):

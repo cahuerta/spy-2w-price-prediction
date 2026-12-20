@@ -14,9 +14,9 @@ on:
       liquidas:
         description: "Quedarse con las N acciones más líquidas (0 = todas; el filtro es de las filosofías)"
         default: "0"
-      relaciones:
-        description: "Usar variables de relación entre acciones (si / no), para comparar con y sin"
-        default: "si"
+      macro:
+        description: "Sociología económica (FRED): no / mercado (red que predice SPY) / todo (+ filosofía en la red)"
+        default: "no"
       fundamentales:
         description: "Usar cifras de la SEC y las capas de Buffett, Graham, Lynch, Kiyosaki y Musk (si / no)"
         default: "si"
@@ -64,7 +64,7 @@ jobs:
         run: |
           norm() { echo "$1" | tr "[:upper:]" "[:lower:]" | sed "s/í/i/g; s/Í/i/g" | xargs; }
           EXTRA=""
-          if [ "$(norm "${{ inputs.relaciones }}")" = "no" ]; then EXTRA="--sin-relaciones"; fi
+          EXTRA="--macro $(norm "${{ inputs.macro }}")"
           if [ "$(norm "${{ inputs.fundamentales }}")" = "no" ]; then EXTRA="$EXTRA --sin-fundamentales"; fi
           if [ "$(norm "${{ inputs.solo_gestor }}")" = "si" ]; then EXTRA="$EXTRA --solo-gestor"; fi
           if [ "$(norm "${{ inputs.noticias }}")" = "no" ]; then EXTRA="$EXTRA --sin-noticias"; fi
