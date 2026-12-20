@@ -60,6 +60,7 @@ jobs:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         shell: bash
         run: |
           norm() { echo "$1" | tr "[:upper:]" "[:lower:]" | sed "s/í/i/g; s/Í/i/g" | xargs; }

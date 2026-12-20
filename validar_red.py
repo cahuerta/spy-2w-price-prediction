@@ -861,11 +861,17 @@ def descargar_fred(cache="fred_macro.csv", refresh=True):
     desde = (datetime.now() - timedelta(days=365 * 15)).strftime("%Y-%m-%d")
     for sid, lag in SERIES_FRED.items():
         r = None
+        clave = os.getenv("FRED_API_KEY")
         for intento in range(4):                  # FRED a veces tarda en responder: reintentar
             try:
-                r = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv",
-                                 params={"id": sid, "cosd": desde}, timeout=(20, 180),
-                                 headers={"User-Agent": "Mozilla/5.0 (validar_red)", "Accept": "text/csv"})
+                if clave:                         # API oficial (la descarga simple no le responde a GitHub)
+                    r = requests.get("https://api.stlouisfed.org/fred/series/observations",
+                                     params={"series_id": sid, "api_key": clave, "file_type": "json",
+                                             "observation_start": desde}, timeout=(20, 120))
+                else:
+                    r = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv",
+                                     params={"id": sid, "cosd": desde}, timeout=(20, 180),
+                                     headers={"User-Agent": "Mozilla/5.0 (validar_red)", "Accept": "text/csv"})
                 r.raise_for_status()
                 break
             except Exception as e:  # noqa: BLE001
@@ -874,7 +880,11 @@ def descargar_fred(cache="fred_macro.csv", refresh=True):
                 r = None
         if r is None:
             raise RuntimeError(f"FRED no respondió para {sid}")
-        d = pd.read_csv(io.StringIO(r.text))
+        if clave:
+            obs = r.json()["observations"]
+            d = pd.DataFrame({"fecha": [o["date"] for o in obs], "valor": [o["value"] for o in obs]})
+        else:
+            d = pd.read_csv(io.StringIO(r.text))
         fechas = pd.to_datetime(d.iloc[:, 0]) + pd.Timedelta(days=lag)
         cols[sid] = pd.Series(pd.to_numeric(d.iloc[:, 1], errors="coerce").values, index=fechas).dropna()
         print(f"  FRED {sid}: {len(cols[sid])} datos, hasta {cols[sid].index[-1].date()}")
