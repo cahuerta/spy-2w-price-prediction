@@ -858,10 +858,22 @@ def descargar_fred(cache="fred_macro.csv", refresh=True):
     if os.path.exists(cache) and not refresh:
         return pd.read_csv(cache, index_col=0, parse_dates=True)
     cols = {}
+    desde = (datetime.now() - timedelta(days=365 * 15)).strftime("%Y-%m-%d")
     for sid, lag in SERIES_FRED.items():
-        r = requests.get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}", timeout=60,
-                         headers={"User-Agent": "Mozilla/5.0"})
-        r.raise_for_status()
+        r = None
+        for intento in range(4):                  # FRED a veces tarda en responder: reintentar
+            try:
+                r = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv",
+                                 params={"id": sid, "cosd": desde}, timeout=(20, 180),
+                                 headers={"User-Agent": "Mozilla/5.0 (validar_red)", "Accept": "text/csv"})
+                r.raise_for_status()
+                break
+            except Exception as e:  # noqa: BLE001
+                print(f"  FRED {sid}: intento {intento + 1} falló ({type(e).__name__}); reintentando...", flush=True)
+                time.sleep(15 * (intento + 1))
+                r = None
+        if r is None:
+            raise RuntimeError(f"FRED no respondió para {sid}")
         d = pd.read_csv(io.StringIO(r.text))
         fechas = pd.to_datetime(d.iloc[:, 0]) + pd.Timedelta(days=lag)
         cols[sid] = pd.Series(pd.to_numeric(d.iloc[:, 1], errors="coerce").values, index=fechas).dropna()
@@ -1579,6 +1591,12 @@ def preparar(args):
     torch.set_num_threads(os.cpu_count() or 1)
     HORIZONTES = tuple(int(x) for x in args.horizontes.split(","))
     CARRILES_OFF = not args.con_carriles
+    global MACRO
+    MACRO = getattr(args, "macro", "no")
+    macro = None
+    if MACRO != "no":
+        print("Sociología económica: bajando datos de FRED...", flush=True)
+        macro = descargar_fred()           # primero: si falla, se detiene aquí sin gastar horas
 
     if args.demo:
         print(f"MODO PRUEBA con datos inventados ({args.demo}).")
@@ -1601,12 +1619,6 @@ def preparar(args):
                     print(f"Noticias: no se pudieron usar ({e}); esa capa queda fuera.")
             close_raw = a_paneles(descargar_alpaca(args.years, "barras_raw.csv", args.refresh, tickers,
                                                    raw=True))["close"]
-    global MACRO
-    MACRO = getattr(args, "macro", "no")
-    macro = None
-    if MACRO != "no":
-        print("Sociología económica: bajando datos de FRED...", flush=True)
-        macro = descargar_fred()           # si falla, se detiene aquí (no gastar horas sin estos datos)
     F, Y, R, spyR, fechas = construir(p, tickers, usar_rel=not args.sin_relaciones,
                                       fund=fund, close_raw=close_raw, insiders=insiders, noticias=noticias,
                                       macro=macro)
