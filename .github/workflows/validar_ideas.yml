@@ -1,0 +1,118 @@
+name: Validar ideas (10 redes, banda, tope, más historia)
+
+# Prueba las 4 ideas sin pasar el límite de ~6 horas de GitHub por trabajo:
+#  - redes_a y redes_b entrenan 5 redes distintas cada una, AL MISMO TIEMPO (cada trabajo tiene su propio límite)
+#  - combinar promedia las 10 redes (idea 1) y arma la tabla con banda (idea 2) y tope 10% (idea 3)
+#  - historia prueba 10 años con el feed SIP de Alpaca (idea 4), en paralelo
+# Las tablas de redes_a (5 redes) y combinar (10 redes) traen también banda y tope.
+on:
+  workflow_dispatch:
+
+jobs:
+  redes_a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install alpaca-py pandas numpy requests lxml
+      - name: 5 redes (semillas 0-4) + tabla
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+        run: python -u validar_red.py --seeds 5@0 --sin-noticias --guardar-pred pred_a.npz 2>&1 | tee resultados_5redes.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pred-a
+          path: pred_a.npz
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: resultados-5redes
+          path: resultados_5redes.txt
+
+  redes_b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install alpaca-py pandas numpy requests lxml
+      - name: 5 redes distintas (semillas 10-14), sin tabla
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+        run: python -u validar_red.py --seeds 5@10 --sin-noticias --sin-gestor --guardar-pred pred_b.npz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pred-b
+          path: pred_b.npz
+          retention-days: 7
+
+  combinar:
+    needs: [redes_a, redes_b]
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install alpaca-py pandas numpy requests lxml
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pred-*
+          merge-multiple: true
+      - name: Tabla con las 10 redes
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+        run: python -u validar_red.py --seeds 10 --sin-noticias --sumar-pred pred_a.npz,pred_b.npz 2>&1 | tee resultados_10redes.txt
+      - name: Mostrar resultado en el resumen
+        if: always()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 300 resultados_10redes.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  historia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install alpaca-py pandas numpy requests lxml
+      - name: 10 años con el feed SIP + tabla
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+        run: python -u validar_red.py --seeds 5 --sin-noticias --feed sip --years 10 2>&1 | tee resultados_historia.txt
+      - name: Mostrar resultado en el resumen
+        if: always()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 300 resultados_historia.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

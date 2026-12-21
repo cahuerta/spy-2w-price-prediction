@@ -95,6 +95,8 @@ AL_DIA = None               # [días, acciones] tiene informe a la SEC de los ú
 PRECIO_OK = None            # [días, acciones] precio de al menos 5 USD
 FILTRO = None               # [días, acciones] pasa TODOS los filtros (lo que puede elegir la red)
 EXPO = None                 # [días] cuánto invertir según el filtro de mercado (1 = todo, 0.25 = poco)
+TICKERS_ACT, FECHAS_ACT = [], []   # acciones y días de esta corrida (para guardar/combinar predicciones)
+FEED = "iex"                # fuente de precios de Alpaca: iex (gratis, ~8 años) o sip (todas las bolsas)
 MACRO = "no"                # sociología económica: "no", "mercado" (red que predice SPY) o "todo" (+ filosofía)
 XMKT = None                 # [días, variables] economía y mercado, iguales para todas las acciones
 EXPO_RED = None             # [días] cuánto invertir según la red que predice SPY (solo en los tramos de prueba)
@@ -196,7 +198,7 @@ def descargar_alpaca(years, cache, refrescar, tickers, raw=False):
     fin = datetime.now(timezone.utc) - timedelta(days=1)
     ini = fin - timedelta(days=int(365.25 * years) + 10)
     todos = list(dict.fromkeys(tickers if raw else tickers + [BENCH] + CONTEXTO))
-    print(f"Descargando {len(todos)} símbolos desde Alpaca (feed IEX)...", flush=True)
+    print(f"Descargando {len(todos)} símbolos desde Alpaca (feed {FEED.upper()})...", flush=True)
     partes = []
     for i in range(0, len(todos), 100):
         lote_s = todos[i:i + 100]
@@ -204,7 +206,7 @@ def descargar_alpaca(years, cache, refrescar, tickers, raw=False):
             try:
                 req = StockBarsRequest(symbol_or_symbols=lote_s, timeframe=TimeFrame.Day,
                                        start=ini, end=fin, adjustment=Adjustment.RAW if raw else Adjustment.ALL,
-                                       feed=DataFeed.IEX)
+                                       feed=DataFeed.SIP if FEED == "sip" else DataFeed.IEX)
                 d = cli.get_stock_bars(req).df.reset_index()
                 partes.append(d)
                 break
@@ -1559,6 +1561,11 @@ def crear_parser():
                     help="quedarse solo con las N acciones más líquidas (y de precio >= 10 USD); 0 = sin filtro")
     ap.add_argument("--frac", type=float, default=0.5,
                     help="fracción de días de entrenamiento usada por época en la red en bloque (acelera)")
+    ap.add_argument("--feed", type=str.lower, default="iex", choices=["iex", "sip"],
+                    help="precios de Alpaca: iex (~8 años) o sip (todas las bolsas; más historia)")
+    ap.add_argument("--guardar-pred", default=None, help="guarda las predicciones de la red grande (.npz)")
+    ap.add_argument("--sumar-pred", default=None,
+                    help="no entrena: promedia predicciones guardadas (a.npz,b.npz) = más redes sin pasar el límite de tiempo")
     ap.add_argument("--macro", type=str.lower, default="no", choices=["no", "mercado", "todo"],
                     help="sociología económica (FRED): 'mercado' = red que predice SPY y decide cuánto invertir; "
                          "'todo' = además como filosofía dentro de la red que elige acciones")
@@ -1601,8 +1608,9 @@ def preparar(args):
     torch.set_num_threads(os.cpu_count() or 1)
     HORIZONTES = tuple(int(x) for x in args.horizontes.split(","))
     CARRILES_OFF = not args.con_carriles
-    global MACRO
+    global MACRO, FEED
     MACRO = getattr(args, "macro", "no")
+    FEED = getattr(args, "feed", "iex")
     macro = None
     if MACRO != "no":
         print("Sociología económica: bajando datos de FRED...", flush=True)
@@ -1629,9 +1637,12 @@ def preparar(args):
                     print(f"Noticias: no se pudieron usar ({e}); esa capa queda fuera.")
             close_raw = a_paneles(descargar_alpaca(args.years, "barras_raw.csv", args.refresh, tickers,
                                                    raw=True))["close"]
+    global TICKERS_ACT, FECHAS_ACT
+    TICKERS_ACT = list(tickers)
     F, Y, R, spyR, fechas = construir(p, tickers, usar_rel=not args.sin_relaciones,
                                       fund=fund, close_raw=close_raw, insiders=insiders, noticias=noticias,
                                       macro=macro)
+    FECHAS_ACT = list(fechas)
     return p, tickers, F, Y, R, spyR, fechas
 
 
@@ -1817,6 +1828,33 @@ def base_escalonada(S, t0, t1, k=10, cada=63, partes=3, sectores=None, max_secto
                 actuales[j] = elegir(S[t], k, sectores, max_sector)
             B[t, actuales[j]] += 1.0 / (k * partes)
     return B
+
+
+def escalonada_banda(S, t0, t1, k=10, cada=21, partes=3, banda=20):
+    """Igual que base_escalonada, pero al rotar una cartera MANTIENE las acciones que siguen entre las
+    'banda' mejores y solo cambia las que salieron (menos compras y ventas = menos costo)."""
+    T, N = S.shape
+    B = np.zeros((T, N + 1), dtype=np.float32)
+    paso = cada // partes
+    actuales = [list(elegir(S[t0], k)) for _ in range(partes)]
+    for t in range(t0, t1 + 1):
+        for j in range(partes):
+            if t > t0 and (t - t0 - j * paso) % cada == 0:
+                orden = np.argsort(-S[t])
+                arriba = set(orden[:banda].tolist())
+                quedan = [i for i in actuales[j] if i in arriba]
+                nuevas = [i for i in orden if i not in quedan][: k - len(quedan)]
+                actuales[j] = quedan + nuevas
+            for i in actuales[j]:
+                B[t, i] += 1.0 / (k * partes)
+    return B
+
+
+def con_tope(W, tope=0.10):
+    """Ninguna acción pasa de 'tope' del total; lo que sobra queda en efectivo."""
+    W = W.copy()
+    W[:, :-1] = np.minimum(W[:, :-1], tope)
+    return W
 
 
 def escalonada_stop(S, R, t0, t1, k=10, cada=21, partes=3, stop=None, sectores=None, max_sector=None):
@@ -2041,6 +2079,8 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
             ph = np.nan_to_num(PRED_RED[h], nan=-9.0)
             llenar(f"red grande {h}d", lambda a, b, ph=ph, h=h: base_escalonada(ph, a, b, args.k, cada=h))
             if h == 21:
+                llenar("red grande 21d banda 20", lambda a, b, ph=ph: escalonada_banda(ph, a, b, args.k, cada=21))
+            if h == 21:
                 # ideas a probar antes de pasarlas al paper trading: límite por sector y stop loss
                 llenar("red grande 21d máx 3/sector",
                        lambda a, b, ph=ph: base_escalonada(ph, a, b, args.k, cada=21, sectores=sectores, max_sector=3))
@@ -2106,6 +2146,16 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
     if EXPO is not None:                        # las mismas, invirtiendo menos cuando el mercado está mal
         for nom in [n for n in filas if n.startswith(("escalonada + filtro", "red grande", "dos redes"))]:
             filas[nom + " + mercado"] = filas[nom] * EXPO[:, None]
+        # ideas 2 y 3: rotar menos (banda) y tope de 10% por acción, sobre lo actual (21d + mercado + rebotes)
+        if "red grande 21d" in filas and "rebote 5d (solo)" in filas:
+            ef = (1 - EXPO)[:, None]
+            actual = filas["red grande 21d"] * EXPO[:, None] + filas["rebote 5d (solo)"] * ef
+            filas["ACTUAL: 21d + mercado + rebotes"] = actual
+            filas["actual + tope 10%"] = con_tope(actual)
+            if "red grande 21d banda 20" in filas:
+                banda_ = filas["red grande 21d banda 20"] * EXPO[:, None] + filas["rebote 5d (solo)"] * ef
+                filas["actual con banda 20"] = banda_
+                filas["actual con banda 20 + tope 10%"] = con_tope(banda_)
         # red de mercado (sociología económica) en vez de la regla fija, y el promedio de las dos
         if EXPO_RED is not None and "red grande 21d" in filas:
             for txt, ex in (("red mercado", EXPO_RED), ("regla + red mercado", (EXPO + EXPO_RED) / 2)):
@@ -2214,6 +2264,33 @@ def repartir_flujo(valores, objetivo, monto, precios, puntaje):
     return sorted(out, key=lambda r: -abs(r[1]))
 
 
+def sumar_predicciones(archivos):
+    """Promedia predicciones de varias corridas (cada una con sus propias redes), alineando acciones y días
+    con los datos de esta corrida. Promedio ponderado por cuántas redes trae cada archivo."""
+    T, N = len(FECHAS_ACT), len(TICKERS_ACT)
+    pos_t = {t: i for i, t in enumerate(TICKERS_ACT)}
+    pos_f = {str(f.date()): i for i, f in enumerate(FECHAS_ACT)}
+    acum, peso = None, None
+    for arch in archivos:
+        z = np.load(arch, allow_pickle=False)
+        p, w = z["pred"], float(z["redes"])
+        if acum is None:
+            acum = np.zeros((T, N, p.shape[2]))
+            peso = np.zeros((T, N, 1))
+        it = [(i, pos_t[t]) for i, t in enumerate(z["acciones"]) if t in pos_t]
+        jf = [(i, pos_f[f]) for i, f in enumerate(z["fechas"]) if f in pos_f]
+        si, di = np.array([a for a, _ in it]), np.array([b for _, b in it])
+        sf, df = np.array([a for a, _ in jf]), np.array([b for _, b in jf])
+        bloque = p[np.ix_(sf, si)]
+        ok = np.isfinite(bloque)
+        acum[np.ix_(df, di)] += np.where(ok, bloque, 0) * w
+        peso[np.ix_(df, di)] += ok[..., :1] * w
+        print(f"  {arch}: {int(w)} redes, {len(si)} acciones y {len(sf)} días coinciden")
+    out = np.where(peso > 0, acum / np.maximum(peso, 1e-9), np.nan)
+    print(f"Predicciones combinadas: {int(sum(float(np.load(a)['redes']) for a in archivos))} redes en total")
+    return out
+
+
 def ejecutar(modelo, args, F, Y, R, spyR, tr_list, gap):
     epocas = args.epochs or (60 if modelo == "bloque" else 20)
     print(f"\nEntrenando modelo {modelo}...", flush=True)
@@ -2221,7 +2298,14 @@ def ejecutar(modelo, args, F, Y, R, spyR, tr_list, gap):
     print("Objetivo de entrenamiento: " + {"portafolio": "ganarle a SPY (portafolio)",
                                            "alfa": "ganarle a SPY descontando el riesgo (beta) de lo que elige"}
           .get(obj, "ordenar acciones"))
-    pred = correr_walk_forward(F, Y, tr_list, gap, args.seeds, epocas, modelo, args.frac, obj)
+    if getattr(args, "sumar_pred", None) and modelo == "bloque":
+        pred = sumar_predicciones(args.sumar_pred.split(","))
+    else:
+        pred = correr_walk_forward(F, Y, tr_list, gap, args.seeds, epocas, modelo, args.frac, obj)
+    if getattr(args, "guardar_pred", None) and modelo == "bloque":
+        np.savez_compressed(args.guardar_pred, pred=pred.astype(np.float32), redes=args.seeds,
+                            acciones=np.array(TICKERS_ACT), fechas=np.array([str(f.date()) for f in FECHAS_ACT]))
+        print(f"Predicciones guardadas en {args.guardar_pred}")
     if modelo == "bloque":
         for hi, h in enumerate(HORIZONTES):
             PRED_RED[h] = pred[:, :, hi]
