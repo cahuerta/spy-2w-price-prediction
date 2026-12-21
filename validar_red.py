@@ -96,6 +96,7 @@ PRECIO_OK = None            # [días, acciones] precio de al menos 5 USD
 FILTRO = None               # [días, acciones] pasa TODOS los filtros (lo que puede elegir la red)
 EXPO = None                 # [días] cuánto invertir según el filtro de mercado (1 = todo, 0.25 = poco)
 TICKERS_ACT, FECHAS_ACT = [], []   # acciones y días de esta corrida (para guardar/combinar predicciones)
+GRAFO = False               # mapa de conexiones entre acciones dentro de la red (--grafo)
 FEED = "iex"                # fuente de precios de Alpaca: iex (gratis, ~8 años) o sip (todas las bolsas)
 MACRO = "no"                # sociología económica: "no", "mercado" (red que predice SPY) o "todo" (+ filosofía)
 XMKT = None                 # [días, variables] economía y mercado, iguales para todas las acciones
@@ -1146,7 +1147,7 @@ def predecir(net, Fn, ts, ns):
 # ----------------------------------------------------------------------------
 # RED EN BLOQUE: ve todas las acciones a la vez
 # ----------------------------------------------------------------------------
-def crear_red_bloque(nf, nout, hid=32, heads=4, n_precio=None, grupos=None):
+def crear_red_bloque(nf, nout, hid=32, heads=4, n_precio=None, grupos=None, grafo=False):
     """Una GRU lee el precio de 60 días de cada acción (capa 'Soros/Dalio': precio, relaciones y
     mercado). Si hay fundamentales, cada filosofía (Buffett, Graham, Lynch, Kiyosaki, Musk) tiene
     su propia capa que lee solo sus cifras. Una compuerta aprende cuánto pesa cada filosofía para
@@ -1173,6 +1174,24 @@ def crear_red_bloque(nf, nout, hid=32, heads=4, n_precio=None, grupos=None):
             self.n2 = nn.LayerNorm(hid)
             self.drop = nn.Dropout(0.2)
             self.out = nn.Linear(hid, nout)
+            # mapa de conexiones (opcional): cada acción recibe lo que "piensan" las k acciones que más
+            # se mueven como ella en los últimos 60 días (se calcula dentro, con los mismos datos de entrada)
+            self.grafo = nn.Sequential(nn.Linear(2 * hid, hid), nn.GELU(), nn.Linear(hid, hid)) if grafo else None
+            self.n0 = nn.LayerNorm(hid) if grafo else None
+
+        def vecinos(self, x, e, k=5):
+            r = x[..., 1]                              # retorno vs SPY de cada día de la ventana [días, acciones, barras]
+            r = (r - r.mean(-1, keepdim=True)) / (r.std(-1, keepdim=True) + 1e-6)
+            c = r @ r.transpose(1, 2) / r.shape[-1]    # quién se mueve como quién [días, acciones, acciones]
+            n = c.shape[1]
+            c = c - 9.0 * torch.eye(n, device=c.device).unsqueeze(0)
+            kk = min(k, n - 1)
+            peso, idx = c.topk(kk, dim=-1)             # las k más parecidas
+            w = torch.softmax(peso * 4, dim=-1).unsqueeze(-1)
+            vec = torch.gather(e.unsqueeze(1).expand(-1, n, -1, -1), 2,
+                               idx.unsqueeze(-1).expand(-1, -1, -1, e.shape[-1]))
+            m = (w * vec).sum(2)
+            return self.n0(e + self.drop(self.grafo(torch.cat([e, m], dim=-1))))
 
         def forward(self, x):  # x: [días, acciones, barras, características]
             b, n, l, f = x.shape
@@ -1185,6 +1204,8 @@ def crear_red_bloque(nf, nout, hid=32, heads=4, n_precio=None, grupos=None):
                 g = torch.softmax(self.gate(st.flatten(2)), dim=-1)
                 self.gate_prom = g.detach().mean(dim=(0, 1))
                 e = (g.unsqueeze(-1) * st).sum(dim=2)
+            if self.grafo is not None:
+                e = self.vecinos(x, e)
             a, _ = self.att(e, e, e, need_weights=False)  # cada acción mira a todas las demás
             e = self.n1(e + self.drop(a))
             e = self.n2(e + self.drop(self.ff(e)))
@@ -1219,7 +1240,7 @@ def entrenar_bloque(Fn, Ys, dias_tr, dias_va, seed, epochs, batch_dias=8, pacien
 
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    net = crear_red_bloque(Fn.shape[2], Ys.shape[2], n_precio=NF_PRECIO, grupos=GRUPOS)
+    net = crear_red_bloque(Fn.shape[2], Ys.shape[2], n_precio=NF_PRECIO, grupos=GRUPOS, grafo=GRAFO)
     opt = torch.optim.AdamW(net.parameters(), lr=LR, weight_decay=1e-3)
     lossf = nn.HuberLoss(delta=1.0)
     if objetivo in ("portafolio", "alfa"):
@@ -1561,6 +1582,8 @@ def crear_parser():
                     help="quedarse solo con las N acciones más líquidas (y de precio >= 10 USD); 0 = sin filtro")
     ap.add_argument("--frac", type=float, default=0.5,
                     help="fracción de días de entrenamiento usada por época en la red en bloque (acelera)")
+    ap.add_argument("--grafo", action="store_true",
+                    help="agrega a la red el mapa de conexiones: cada acción aprende de las que más se mueven como ella")
     ap.add_argument("--feed", type=str.lower, default="iex", choices=["iex", "sip"],
                     help="precios de Alpaca: iex (~8 años) o sip (todas las bolsas; más historia)")
     ap.add_argument("--guardar-pred", default=None, help="guarda las predicciones de la red grande (.npz)")
@@ -1608,7 +1631,8 @@ def preparar(args):
     torch.set_num_threads(os.cpu_count() or 1)
     HORIZONTES = tuple(int(x) for x in args.horizontes.split(","))
     CARRILES_OFF = not args.con_carriles
-    global MACRO, FEED
+    global MACRO, FEED, GRAFO
+    GRAFO = getattr(args, "grafo", False)
     MACRO = getattr(args, "macro", "no")
     FEED = getattr(args, "feed", "iex")
     macro = None
@@ -1682,7 +1706,7 @@ def entrenar_produccion(args, F, Y, tickers, fechas, salida="modelo_red.pt"):
         estados.append({k: v.clone() for k, v in net.state_dict().items()})
         print(f"  semilla {s_}: mejor época {ep}, pérdida val {vl:.4f}, {time.time() - t0:.0f}s", flush=True)
     torch.save({"estados": estados, "mu": mu, "sd": sd, "nf": F.shape[2], "H": H,
-                "horizontes": list(HORIZONTES), "n_precio": NF_PRECIO, "grupos": GRUPOS,
+                "horizontes": list(HORIZONTES), "n_precio": NF_PRECIO, "grupos": GRUPOS, "grafo": GRAFO,
                 "acciones": [tickers[i] for i in sel], "entrenado_hasta": str(fechas[t_fin].date()),
                 "creado": str(datetime.now(timezone.utc))}, salida)
     print(f"Modelo guardado en {salida} ({len(estados)} redes).")
@@ -1699,7 +1723,8 @@ def puntajes_red(ck, F, tickers, dias, h=21):
     hi = ck["horizontes"].index(h)
     acum = np.zeros((len(dias), len(idx)))
     for est in ck["estados"]:
-        net = crear_red_bloque(ck["nf"], ck["H"], n_precio=ck["n_precio"], grupos=ck["grupos"])
+        net = crear_red_bloque(ck["nf"], ck["H"], n_precio=ck["n_precio"], grupos=ck["grupos"],
+                               grafo=ck.get("grafo", False))
         net.load_state_dict(est)
         net.eval()
         acum += predecir_bloque(net, Fn, np.asarray(dias))[:, :, hi]
