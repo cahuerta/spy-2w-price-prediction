@@ -1,0 +1,33 @@
+name: Validar red que madura
+
+# La red no nace de nuevo en cada tramo: parte de lo que ya sabía y repasa toda su historia.
+# Se compara con el trabajo 'sin_grafo' de 'Validar mapa de conexiones' (misma configuración).
+on:
+  workflow_dispatch:
+
+jobs:
+  madura:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install alpaca-py pandas numpy requests lxml
+      - name: Actual que madura tramo a tramo (10 años, SIP)
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+        run: python -u validar_red.py --seeds 5 --sin-noticias --feed sip --years 10 --madurar 2>&1 | tee resultados_madura.txt
+      - name: Mostrar resultado en el resumen
+        if: always()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 300 resultados_madura.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+

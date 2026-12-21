@@ -96,6 +96,8 @@ PRECIO_OK = None            # [días, acciones] precio de al menos 5 USD
 FILTRO = None               # [días, acciones] pasa TODOS los filtros (lo que puede elegir la red)
 EXPO = None                 # [días] cuánto invertir según el filtro de mercado (1 = todo, 0.25 = poco)
 TICKERS_ACT, FECHAS_ACT = [], []   # acciones y días de esta corrida (para guardar/combinar predicciones)
+MADURAR = False             # la red madura tramo a tramo en vez de nacer de nuevo (--madurar)
+RED_PREVIA = {}
 GRAFO = False               # mapa de conexiones entre acciones dentro de la red (--grafo)
 FEED = "iex"                # fuente de precios de Alpaca: iex (gratis, ~8 años) o sip (todas las bolsas)
 MACRO = "no"                # sociología económica: "no", "mercado" (red que predice SPY) o "todo" (+ filosofía)
@@ -1234,14 +1236,18 @@ def perdida_portafolio(out, y):
 
 
 def entrenar_bloque(Fn, Ys, dias_tr, dias_va, seed, epochs, batch_dias=8, paciencia=8, frac=1.0,
-                    objetivo="ranking"):
+                    objetivo="ranking", inicial=None):
     import torch
     import torch.nn as nn
 
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     net = crear_red_bloque(Fn.shape[2], Ys.shape[2], n_precio=NF_PRECIO, grupos=GRUPOS, grafo=GRAFO)
-    opt = torch.optim.AdamW(net.parameters(), lr=LR, weight_decay=1e-3)
+    lr = LR
+    if inicial is not None:                         # madurar: sigue desde lo que ya sabía, aprende más suave
+        net.load_state_dict(inicial)
+        lr = LR * 0.5
+    opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=1e-3)
     lossf = nn.HuberLoss(delta=1.0)
     if objetivo in ("portafolio", "alfa"):
         lossf = perdida_portafolio
@@ -1411,10 +1417,22 @@ def correr_walk_forward(F, Y, tr_list, gap, seeds, epochs, modelo="fila", frac=1
                 d_va = d_va[np.isfinite(Yss[d_va]).all(axis=(1, 2))]
                 d_te = np.arange(a, b + 1)
                 acum_b = np.zeros((len(d_te), len(sel), H))
+                if MADURAR:
+                    # como un niño: no nace de nuevo en cada tramo. Parte de lo que sabía y aprende lo nuevo
+                    # repasando recuerdos del pasado (incluidas las crisis), así no olvida
+                    viejos = np.arange(int(-OFFS.min()), t_ini)
+                    viejos = viejos[np.isfinite(Yss[viejos]).all(axis=(1, 2))]
+                    if len(viejos):            # repaso: la mitad de una ventana, elegida al azar del pasado
+                        rep_ = np.random.default_rng(k).choice(viejos, min(len(viejos), TRAIN_DAYS // 2), replace=False)
+                        d_tr = np.sort(np.concatenate([rep_, d_tr]))
                 for s_ in range(seeds):
                     t0 = time.time()
-                    net, ep, vl = entrenar_bloque(Fs, Yps, d_tr, d_va, seed=SEMILLA0 + s_, epochs=epochs, frac=frac,
-                                                  objetivo=objetivo)
+                    previa = RED_PREVIA.get((nombre, s_)) if MADURAR else None
+                    net, ep, vl = entrenar_bloque(Fs, Yps, d_tr, d_va, seed=SEMILLA0 + s_,
+                                                  epochs=min(epochs, 15) if previa is not None else epochs,
+                                                  frac=frac, objetivo=objetivo, inicial=previa)
+                    if MADURAR:
+                        RED_PREVIA[(nombre, s_)] = {k_: v_.clone() for k_, v_ in net.state_dict().items()}
                     acum_b += predecir_bloque(net, Fs, d_te)
                     print(f"  tramo {k}/{len(tr_list)} [{nombre}] semilla {s_}: {len(d_tr)} días, "
                           f"mejor época {ep}, pérdida val {vl:.4f}, {time.time() - t0:.0f}s", flush=True)
@@ -1582,6 +1600,8 @@ def crear_parser():
                     help="quedarse solo con las N acciones más líquidas (y de precio >= 10 USD); 0 = sin filtro")
     ap.add_argument("--frac", type=float, default=0.5,
                     help="fracción de días de entrenamiento usada por época en la red en bloque (acelera)")
+    ap.add_argument("--madurar", action="store_true",
+                    help="la red no nace de nuevo en cada tramo: sigue desde lo que sabía y repasa toda su historia")
     ap.add_argument("--grafo", action="store_true",
                     help="agrega a la red el mapa de conexiones: cada acción aprende de las que más se mueven como ella")
     ap.add_argument("--feed", type=str.lower, default="iex", choices=["iex", "sip"],
@@ -1631,8 +1651,9 @@ def preparar(args):
     torch.set_num_threads(os.cpu_count() or 1)
     HORIZONTES = tuple(int(x) for x in args.horizontes.split(","))
     CARRILES_OFF = not args.con_carriles
-    global MACRO, FEED, GRAFO
+    global MACRO, FEED, GRAFO, MADURAR
     GRAFO = getattr(args, "grafo", False)
+    MADURAR = getattr(args, "madurar", False)
     MACRO = getattr(args, "macro", "no")
     FEED = getattr(args, "feed", "iex")
     macro = None
