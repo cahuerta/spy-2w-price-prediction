@@ -134,7 +134,7 @@ def objetivo_red(previo, expo_hoy, recalcular, guardadas, rebotes_calc, rebotes_
         REG["modelo"] = str(ck["entrenado_hasta"])
         print(f"Modelo: entrenado con datos hasta {ck['entrenado_hasta']} ({len(ck['estados'])} redes, "
               f"{len(ck['acciones'])} acciones).")
-        a = vr.crear_parser().parse_args(["--years", "3", "--refresh", "--sin-noticias", "--horizontes",
+        a = vr.crear_parser().parse_args(["--years", "3", "--refresh", "--sin-noticias", "--feed", "sip", "--horizontes",
                                           ",".join(str(h) for h in ck["horizontes"])])
         p, tk, F, Y, R, spyR, fechas = vr.preparar(a)
         if calc:
