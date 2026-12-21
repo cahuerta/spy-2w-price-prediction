@@ -1896,6 +1896,23 @@ def escalonada_banda(S, t0, t1, k=10, cada=21, partes=3, banda=20):
     return B
 
 
+def escalonada_confianza(S, t0, t1, k=10, cada=21, partes=3):
+    """Igual que base_escalonada, pero dentro de cada cartera pone más dinero donde la red está más
+    segura: peso según el puesto (la 1.ª lleva k partes, la última 1 parte)."""
+    T, N = S.shape
+    B = np.zeros((T, N + 1), dtype=np.float32)
+    paso = cada // partes
+    pesos = np.arange(k, 0, -1, dtype=np.float32)
+    pesos /= pesos.sum()
+    actuales = [elegir(S[t0], k) for _ in range(partes)]
+    for t in range(t0, t1 + 1):
+        for j in range(partes):
+            if t > t0 and (t - t0 - j * paso) % cada == 0:
+                actuales[j] = elegir(S[t], k)
+            B[t, actuales[j]] += pesos[:len(actuales[j])] / partes
+    return B
+
+
 def con_tope(W, tope=0.10):
     """Ninguna acción pasa de 'tope' del total; lo que sobra queda en efectivo."""
     W = W.copy()
@@ -2202,6 +2219,18 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
                 banda_ = filas["red grande 21d banda 20"] * EXPO[:, None] + filas["rebote 5d (solo)"] * ef
                 filas["actual con banda 20"] = banda_
                 filas["actual con banda 20 + tope 10%"] = con_tope(banda_)
+            # ideas para mejorar lo actual (dic 2026): más acciones por cartera, peso según la confianza
+            # de la red, y una base amplia (todas iguales) debajo de lo que elige la red
+            if 21 in PRED_RED:
+                ph21 = np.nan_to_num(PRED_RED[21], nan=-9.0)
+                reb = filas["rebote 5d (solo)"] * ef
+                for kk in (20, 30):
+                    llenar("_tmp", lambda a, b, kk=kk: base_escalonada(ph21, a, b, kk, cada=21))
+                    filas[f"actual con {kk} acciones por cartera"] = filas.pop("_tmp") * EXPO[:, None] + reb
+                llenar("_tmp", lambda a, b: escalonada_confianza(ph21, a, b, args.k, cada=21))
+                filas["actual con peso por confianza"] = filas.pop("_tmp") * EXPO[:, None] + reb
+                for pb in (0.3, 0.5):
+                    filas[f"actual con base amplia {pb * 100:.0f}%"] = Wt * pb + actual * (1 - pb)
         # red de mercado (sociología económica) en vez de la regla fija, y el promedio de las dos
         if EXPO_RED is not None and "red grande 21d" in filas:
             for txt, ex in (("red mercado", EXPO_RED), ("regla + red mercado", (EXPO + EXPO_RED) / 2)):
