@@ -230,6 +230,93 @@
    "expo": 0.5,
    "rota_hoy": [],
    "motivo": "rebotes: rota la parte 1, 2, 3, 4, 5"
+  },
+  "2026-12-21": {
+   "ordenes": [
+    {
+     "accion": "BE",
+     "lado": "venta",
+     "monto": 3187.36,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 3 + rebotes: rota la parte 5"
+    },
+    {
+     "accion": "DELL",
+     "lado": "venta",
+     "monto": 3186.3,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 3 + rebotes: rota la parte 5"
+    },
+    {
+     "accion": "HPE",
+     "lado": "venta",
+     "monto": 1897.44,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 3 + rebotes: rota la parte 5"
+    },
+    {
+     "accion": "TTMI",
+     "lado": "venta",
+     "monto": 1866.37,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 3 + rebotes: rota la parte 5"
+    },
+    {
+     "accion": "MKSI",
+     "lado": "venta",
+     "monto": 1374.53,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 3 + rebotes: rota la parte 5"
+    },
+    {
+     "accion": "P",
+     "lado": "compra",
+     "monto": 1157.14,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 3 + rebotes: rota la parte 5"
+    },
+    {
+     "accion": "COHR",
+     "lado": "compra",
+     "monto": 1443.84,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 3 + rebotes: rota la parte 5"
+    },
+    {
+     "accion": "NVDA",
+     "lado": "compra",
+     "monto": 1443.84,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 3 + rebotes: rota la parte 5"
+    },
+    {
+     "accion": "ADI",
+     "lado": "compra",
+     "monto": 1443.84,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 3 + rebotes: rota la parte 5"
+    },
+    {
+     "accion": "TER",
+     "lado": "compra",
+     "monto": 1810.4,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 3 + rebotes: rota la parte 5"
+    },
+    {
+     "accion": "VICR",
+     "lado": "compra",
+     "monto": 3176.45,
+     "tipo": "ajustar",
+     "motivo": "rota la cartera 3 + rebotes: rota la parte 5"
+    }
+   ],
+   "dia": 14,
+   "expo": 0.5,
+   "rota_hoy": [
+    3
+   ],
+   "motivo": "rota la cartera 3 + rebotes: rota la parte 5"
   }
  },
  "carteras": [
@@ -267,18 +354,18 @@
   },
   {
    "n": 3,
-   "datos": "2026-11-30",
+   "datos": "2026-12-18",
    "acciones": [
-    "MU",
-    "DELL",
-    "WDC",
-    "BE",
     "STX",
-    "TTMI",
-    "MKSI",
+    "P",
+    "TER",
     "HPE",
+    "COHR",
+    "VICR",
+    "MU",
+    "NVDA",
     "KLIC",
-    "TER"
+    "ADI"
    ]
   }
  ],
@@ -450,14 +537,102 @@
    "lado": "compra",
    "cant": 42.769563563,
    "precio": 210.34
+  },
+  "7bce14c5-c7a9-4f9c-8b48-92051b904c46": {
+   "f": "2026-12-21",
+   "t": "2026-12-21 19:56:57.099091+00:00",
+   "accion": "BE",
+   "lado": "venta",
+   "cant": 15.224684753,
+   "precio": 209.354089
+  },
+  "b89518fe-2303-4a71-a15e-39c7e743554e": {
+   "f": "2026-12-21",
+   "t": "2026-12-21 19:56:57.754740+00:00",
+   "accion": "DELL",
+   "lado": "venta",
+   "cant": 9.052988976,
+   "precio": 351.96
+  },
+  "24bbef22-c37b-4a40-85aa-deebb4cba0db": {
+   "f": "2026-12-21",
+   "t": "2026-12-21 19:56:56.178042+00:00",
+   "accion": "HPE",
+   "lado": "venta",
+   "cant": 39.195001032,
+   "precio": 48.41
+  },
+  "7288b55f-8428-4030-8880-448b2cd58c0c": {
+   "f": "2026-12-21",
+   "t": "2026-12-21 19:56:56.149407+00:00",
+   "accion": "TTMI",
+   "lado": "venta",
+   "cant": 25.024939662,
+   "precio": 74.58
+  },
+  "a0679d65-c542-4547-beba-f523bdbcaad2": {
+   "f": "2026-12-21",
+   "t": "2026-12-21 19:56:56.967739+00:00",
+   "accion": "MKSI",
+   "lado": "venta",
+   "cant": 6.689312828,
+   "precio": 205.48
+  },
+  "72f5019c-87b6-4c44-8b03-f80f345d66cb": {
+   "f": "2026-12-21",
+   "t": "2026-12-21 19:56:57.453821+00:00",
+   "accion": "P",
+   "lado": "compra",
+   "cant": 8.42161572,
+   "precio": 137.4
+  },
+  "e11dda75-0596-4dc8-a062-ed557393b593": {
+   "f": "2026-12-21",
+   "t": "2026-12-21 19:56:57.857502+00:00",
+   "accion": "COHR",
+   "lado": "compra",
+   "cant": 5.071230374,
+   "precio": 284.71
+  },
+  "94ceb9d3-82c8-4ac4-a148-59fe4bd40726": {
+   "f": "2026-12-21",
+   "t": "2026-12-21 19:56:56.733558+00:00",
+   "accion": "NVDA",
+   "lado": "compra",
+   "cant": 10.256659799,
+   "precio": 140.77
+  },
+  "f052cff8-5946-4edb-a277-b0576bd72e7f": {
+   "f": "2026-12-21",
+   "t": "2026-12-21 19:56:57.798904+00:00",
+   "accion": "ADI",
+   "lado": "compra",
+   "cant": 3.961342186,
+   "precio": 364.48
+  },
+  "863975b5-d674-4cd3-a5e5-2fd799805112": {
+   "f": "2026-12-21",
+   "t": "2026-12-21 19:56:58.141205+00:00",
+   "accion": "TER",
+   "lado": "compra",
+   "cant": 7.518230897,
+   "precio": 240.8
+  },
+  "b043755e-4bd2-4ac8-b52c-29c965c17ba9": {
+   "f": "2026-12-21",
+   "t": "2026-12-21 19:56:57.378073+00:00",
+   "accion": "VICR",
+   "lado": "compra",
+   "cant": 22.916384099,
+   "precio": 138.61
   }
  },
- "carteras_desde": "2026-12-18",
- "modelo": "2026-09-10",
+ "carteras_desde": "2026-12-21",
+ "modelo": "2026-09-17",
  "rotaciones": {
   "0": 0,
   "1": 7,
-  "2": 0
+  "2": 14
  },
  "rebotes": [
   {
@@ -510,14 +685,14 @@
   },
   {
    "p": 5,
-   "n": 9,
-   "datos": "2026-12-17",
+   "n": 14,
+   "datos": "2026-12-18",
    "acciones": [
+    "VICR",
     "MU",
-    "HPE",
-    "STX",
-    "DELL",
-    "BE"
+    "TER",
+    "WDC",
+    "STX"
    ]
   }
  ]
