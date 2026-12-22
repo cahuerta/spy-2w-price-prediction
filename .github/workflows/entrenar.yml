@@ -28,7 +28,7 @@ jobs:
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
         run: |
           set -o pipefail
-          python -u validar_red.py --produccion --sin-noticias --seeds 10 --years 10 --feed sip 2>&1 | tee salida.txt
+          python -u validar_red.py --produccion --sin-noticias --seeds 10 --years 10 --feed sip --alertas 2>&1 | tee salida.txt
       - name: Guardar el modelo en la rama 'modelo'
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}

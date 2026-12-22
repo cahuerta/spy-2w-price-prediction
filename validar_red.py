@@ -1772,7 +1772,7 @@ def entrenar_produccion(args, F, Y, tickers, fechas, salida="modelo_red.pt"):
         estados.append({k: v.clone() for k, v in net.state_dict().items()})
         print(f"  semilla {s_}: mejor época {ep}, pérdida val {vl:.4f}, {time.time() - t0:.0f}s", flush=True)
     torch.save({"estados": estados, "mu": mu, "sd": sd, "nf": F.shape[2], "H": H,
-                "horizontes": list(HORIZONTES), "n_precio": NF_PRECIO, "grupos": GRUPOS, "grafo": GRAFO,
+                "horizontes": list(HORIZONTES), "n_precio": NF_PRECIO, "grupos": GRUPOS, "grafo": GRAFO, "alertas": ALERTAS,
                 "acciones": [tickers[i] for i in sel], "entrenado_hasta": str(fechas[t_fin].date()),
                 "creado": str(datetime.now(timezone.utc))}, salida)
     print(f"Modelo guardado en {salida} ({len(estados)} redes).")

@@ -135,7 +135,8 @@ def objetivo_red(previo, expo_hoy, recalcular, guardadas, rebotes_calc, rebotes_
         print(f"Modelo: entrenado con datos hasta {ck['entrenado_hasta']} ({len(ck['estados'])} redes, "
               f"{len(ck['acciones'])} acciones).")
         a = vr.crear_parser().parse_args(["--years", "3", "--refresh", "--sin-noticias", "--feed", "sip", "--horizontes",
-                                          ",".join(str(h) for h in ck["horizontes"])])
+                                          ",".join(str(h) for h in ck["horizontes"])]
+                                         + (["--alertas"] if ck.get("alertas") else []))   # la capa de alertas
         p, tk, F, Y, R, spyR, fechas = vr.preparar(a)
         if calc:
             filas = {j: fechas.get_loc(d) if d in fechas else len(fechas) - 1 for j, d in calc.items()}
