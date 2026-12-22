@@ -1,0 +1,58 @@
+name: Validar alertas (Munger invertido)
+
+# Munger invertido: buscar qué empresa se rompe. Dos pruebas al mismo tiempo y con los mismos datos:
+# la red actual con las alertas solo como filtro (no compra las más peligrosas), y la red que además
+# aprende de las alertas como una capa más.
+on:
+  workflow_dispatch:
+
+jobs:
+  sin_alertas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install alpaca-py pandas numpy requests lxml
+      - name: Actual + alertas como filtro (10 años, SIP)
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+        run: python -u validar_red.py --seeds 5 --sin-noticias --feed sip --years 10 2>&1 | tee resultados_sin_alertas.txt
+      - name: Mostrar resultado en el resumen
+        if: always()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 300 resultados_sin_alertas.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  con_alertas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install alpaca-py pandas numpy requests lxml
+      - name: Red con capa de alertas (10 años, SIP)
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+        run: python -u validar_red.py --seeds 5 --sin-noticias --feed sip --years 10 --alertas 2>&1 | tee resultados_con_alertas.txt
+      - name: Mostrar resultado en el resumen
+        if: always()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 300 resultados_con_alertas.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

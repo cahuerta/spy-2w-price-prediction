@@ -99,6 +99,8 @@ TICKERS_ACT, FECHAS_ACT = [], []   # acciones y días de esta corrida (para guar
 MADURAR = False             # la red madura tramo a tramo en vez de nacer de nuevo (--madurar)
 RED_PREVIA = {}
 GRAFO = False               # mapa de conexiones entre acciones dentro de la red (--grafo)
+ALERTAS = False             # capa de alertas (Munger invertido: señales de que una empresa se rompe) (--alertas)
+PELIGRO = None              # [días, acciones] puntaje de peligro (0 = segura, 1 = la más peligrosa)
 FEED = "iex"                # fuente de precios de Alpaca: iex (gratis, ~8 años) o sip (todas las bolsas)
 MACRO = "no"                # sociología económica: "no", "mercado" (red que predice SPY) o "todo" (+ filosofía)
 XMKT = None                 # [días, variables] economía y mercado, iguales para todas las acciones
@@ -380,6 +382,8 @@ HECHOS_SALDO = {   # foto del balance en una fecha
     "act": ["Assets"],
     "efec": ["CashAndCashEquivalentsAtCarryingValue",
              "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"],
+    "cxc": ["AccountsReceivableNetCurrent"],      # cuentas por cobrar (ventas "fiadas")
+    "inv": ["InventoryNet"],                      # inventario
 }
 GRUPO_NOTICIAS = ["sent_5d", "sent_21d", "sent_cambio", "n_noticias"]
 
@@ -391,6 +395,10 @@ FILOSOFIAS = {     # qué cifras lee la capa de cada inversor
     "Musk": ["crec_ing", "id_ing", "capex_ing"],
     "Eventos": ["sorpresa_util", "sorpresa_ing", "sorpresa_reciente", "compras_ejec", "n_compras_ejec"],
 }
+# Munger invertido ("invierte, siempre invierte"): en vez de buscar qué empresa sube, qué empresa se rompe.
+# Contabilidad maquillada (Beneish, accruals de Sloan), riesgo de quiebra (Altman) y conductas de alerta.
+GRUPO_ALERTAS = ["acruales", "crec_act", "emision", "altman", "cxc_ventas", "inv_ventas", "apalanc",
+                 "n_ventas_ejec"]
 
 
 def compactar(cf):
@@ -649,7 +657,8 @@ def panel_fundamentales(datos, tickers, fechas, close_raw, insiders=None, notici
     T, N = len(fechas), len(tickers)
     base = {k: np.full((T, N), np.nan) for k in
             ["ing", "ing_p", "util", "util_p", "op", "fop", "capex", "idi", "div", "pat", "act", "acc", "estab",
-             "ing_ant", "util_ant", "pub_ord", "efec", "act_p", "pat_p", "acc_p", "op_p"]}
+             "ing_ant", "util_ant", "pub_ord", "efec", "act_p", "pat_p", "acc_p", "op_p",
+             "cxc", "inv", "cxc_p", "inv_p"]}
     con_datos = 0
     for j, tk in enumerate(tickers):
         d = datos.get(tk)
@@ -670,9 +679,9 @@ def panel_fundamentales(datos, tickers, fechas, close_raw, insiders=None, notici
         # fecha del último informe publicado (para saber qué tan reciente es la sorpresa)
         base["pub_ord"][:, j], _ = serie_pit([(f[0], f[1], pd.Timestamp(f[1]).toordinal())
                                               for f in d.get("util", [])], fechas)
-        for k in ("op", "fop", "capex", "idi", "div", "pat", "act", "acc", "efec"):
+        for k in ("op", "fop", "capex", "idi", "div", "pat", "act", "acc", "efec", "cxc", "inv"):
             base[k][:, j], _ = serie_pit(d.get(k, []), fechas)
-        for k in ("act", "pat", "acc", "op"):          # el mismo dato hace un año (para Piotroski)
+        for k in ("act", "pat", "acc", "op", "cxc", "inv"):   # el mismo dato hace un año (Piotroski, alertas)
             filas_k = d.get(k, [])
             por_fin = {pd.Timestamp(f[0]): f[2] for f in filas_k}
             atras = []
@@ -720,12 +729,12 @@ def panel_fundamentales(datos, tickers, fechas, close_raw, insiders=None, notici
         }
         dias = np.array([f.toordinal() for f in fechas])[:, None] - base["pub_ord"]
         cols["sorpresa_reciente"] = cols["sorpresa_util"] * np.exp(-np.clip(dias, 0, None) / 30.0)
-        neto, ncomp = np.full((T, N), np.nan), np.full((T, N), np.nan)
+        neto, ncomp, nvent = np.full((T, N), np.nan), np.full((T, N), np.nan), np.full((T, N), np.nan)
         if insiders is not None and len(insiders):
             for j, tk in enumerate(tickers):
                 ev = insiders[insiders["sym"] == tk.upper()]
                 if ev.empty:
-                    neto[:, j], ncomp[:, j] = 0.0, 0.0
+                    neto[:, j], ncomp[:, j], nvent[:, j] = 0.0, 0.0, 0.0
                     continue
                 pos = fechas.searchsorted(ev["pub"].values, side="right")   # se usa desde el día hábil siguiente
                 ok = pos < T
@@ -733,10 +742,41 @@ def panel_fundamentales(datos, tickers, fechas, close_raw, insiders=None, notici
                 c_ = np.zeros(T)
                 np.add.at(v, pos[ok], ev["valor"].values[ok])
                 np.add.at(c_, pos[ok], (ev["codigo"].values[ok] == "P").astype(float))
+                s_ = np.zeros(T)
+                np.add.at(s_, pos[ok], (ev["codigo"].values[ok] == "S").astype(float))
                 neto[:, j] = pd.Series(v).rolling(63, min_periods=1).sum().values     # últimos ~3 meses
                 ncomp[:, j] = pd.Series(c_).rolling(63, min_periods=1).sum().values
+                nvent[:, j] = pd.Series(s_).rolling(63, min_periods=1).sum().values
         cols["compras_ejec"] = neto / mcap
         cols["n_compras_ejec"] = ncomp
+        # ---- alertas (Munger invertido): todas con datos ya publicados ese día ----
+        act_a = np.where(base["act"] > 0, base["act"], np.nan)
+        actp_a = np.where(base["act_p"] > 0, base["act_p"], np.nan)
+        ingp_a = np.where(base["ing_p"] > 0, base["ing_p"], np.nan)
+        pasivo = act_a - base["pat"]
+        alertas = {
+            "acruales": (base["util"] - base["fop"]) / act_a,                    # gana en papel, no en caja
+            "crec_act": np.clip(act_a / actp_a - 1, -1, 3),                       # crece demasiado rápido
+            "emision": np.clip(base["acc"] / np.where(base["acc_p"] > 0, base["acc_p"], np.nan) - 1, -1, 3),
+            # Altman (versión con lo que hay): menos = más cerca de quebrar
+            "altman": 3.3 * base["op"] / act_a + 1.0 * base["ing"] / act_a
+                      + 0.6 * mcap / np.where(pasivo > 0, pasivo, np.nan),
+            # Beneish: cobra o almacena más rápido de lo que vende
+            "cxc_ventas": np.clip((base["cxc"] / ing) / (base["cxc_p"] / ingp_a) - 1, -1, 3),
+            "inv_ventas": np.clip((base["inv"] / ing) / (base["inv_p"] / ingp_a) - 1, -1, 3),
+            "apalanc": pasivo / act_a - (actp_a - base["pat_p"]) / actp_a,        # más deuda que hace un año
+            "n_ventas_ejec": nvent,                                              # ejecutivos vendiendo
+        }
+        # puntaje de peligro (para usarlo como filtro): promedio de las posiciones, todas en el sentido
+        # "más alto = más peligroso"; sin dato = neutro
+        def rango(x):
+            return pd.DataFrame(np.where(np.isfinite(x), x, np.nan)).rank(axis=1, pct=True).values
+        partes_p = [rango(alertas[k]) for k in GRUPO_ALERTAS if k != "altman"] + [1 - rango(alertas["altman"])]
+        global PELIGRO
+        PELIGRO = np.nanmean(np.stack(partes_p), axis=0)
+        PELIGRO = np.where(np.isfinite(PELIGRO), PELIGRO, 0.5).astype(np.float32)
+        if ALERTAS:
+            cols.update(alertas)
         if noticias is not None and len(noticias):
             suma, cnt = np.zeros((T, N)), np.zeros((T, N))
             col = {t.upper(): j for j, t in enumerate(tickers)}
@@ -792,6 +832,8 @@ def panel_fundamentales(datos, tickers, fechas, close_raw, insiders=None, notici
     grupos = {g: [nombres.index(k) for k in ks] for g, ks in FILOSOFIAS.items()}
     if all(k in nombres for k in GRUPO_NOTICIAS):
         grupos["Noticias"] = [nombres.index(k) for k in GRUPO_NOTICIAS]
+    if ALERTAS and all(k in nombres for k in GRUPO_ALERTAS):
+        grupos["Alertas (Munger invertido)"] = [nombres.index(k) for k in GRUPO_ALERTAS]
     return F, grupos
 
 
@@ -1602,6 +1644,8 @@ def crear_parser():
                     help="fracción de días de entrenamiento usada por época en la red en bloque (acelera)")
     ap.add_argument("--madurar", action="store_true",
                     help="la red no nace de nuevo en cada tramo: sigue desde lo que sabía y repasa toda su historia")
+    ap.add_argument("--alertas", action="store_true",
+                    help="capa de alertas: señales de que una empresa se rompe (Munger invertido)")
     ap.add_argument("--grafo", action="store_true",
                     help="agrega a la red el mapa de conexiones: cada acción aprende de las que más se mueven como ella")
     ap.add_argument("--feed", type=str.lower, default="iex", choices=["iex", "sip"],
@@ -1651,8 +1695,9 @@ def preparar(args):
     torch.set_num_threads(os.cpu_count() or 1)
     HORIZONTES = tuple(int(x) for x in args.horizontes.split(","))
     CARRILES_OFF = not args.con_carriles
-    global MACRO, FEED, GRAFO, MADURAR
+    global MACRO, FEED, GRAFO, MADURAR, ALERTAS
     GRAFO = getattr(args, "grafo", False)
+    ALERTAS = getattr(args, "alertas", False)
     MADURAR = getattr(args, "madurar", False)
     MACRO = getattr(args, "macro", "no")
     FEED = getattr(args, "feed", "iex")
@@ -2219,18 +2264,17 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
                 banda_ = filas["red grande 21d banda 20"] * EXPO[:, None] + filas["rebote 5d (solo)"] * ef
                 filas["actual con banda 20"] = banda_
                 filas["actual con banda 20 + tope 10%"] = con_tope(banda_)
-            # ideas para mejorar lo actual (dic 2026): más acciones por cartera, peso según la confianza
-            # de la red, y una base amplia (todas iguales) debajo de lo que elige la red
-            if 21 in PRED_RED:
-                ph21 = np.nan_to_num(PRED_RED[21], nan=-9.0)
-                reb = filas["rebote 5d (solo)"] * ef
-                for kk in (20, 30):
-                    llenar("_tmp", lambda a, b, kk=kk: base_escalonada(ph21, a, b, kk, cada=21))
-                    filas[f"actual con {kk} acciones por cartera"] = filas.pop("_tmp") * EXPO[:, None] + reb
-                llenar("_tmp", lambda a, b: escalonada_confianza(ph21, a, b, args.k, cada=21))
-                filas["actual con peso por confianza"] = filas.pop("_tmp") * EXPO[:, None] + reb
-                for pb in (0.3, 0.5):
-                    filas[f"actual con base amplia {pb * 100:.0f}%"] = Wt * pb + actual * (1 - pb)
+            # alertas como filtro: la red elige igual que siempre, pero no puede comprar las empresas
+            # con más señales de peligro ese día (carteras y rebotes)
+            if PELIGRO is not None and 21 in PRED_RED and 5 in PRED_RED:
+                for q in (0.10, 0.20):
+                    malas = PELIGRO >= 1 - q
+                    ph = np.where(malas, -9.0, np.nan_to_num(PRED_RED[21], nan=-9.0))
+                    p5 = np.where(malas, -9.0, np.nan_to_num(PRED_RED[5], nan=-9.0))
+                    llenar("_c", lambda a, b, ph=ph: base_escalonada(ph, a, b, args.k, cada=21))
+                    llenar("_r", lambda a, b, p5=p5: base_escalonada(p5, a, b, 5, cada=5, partes=5))
+                    filas[f"actual sin el {q * 100:.0f}% más peligroso"] = (
+                        filas.pop("_c") * EXPO[:, None] + filas.pop("_r") * ef)
         # red de mercado (sociología económica) en vez de la regla fija, y el promedio de las dos
         if EXPO_RED is not None and "red grande 21d" in filas:
             for txt, ex in (("red mercado", EXPO_RED), ("regla + red mercado", (EXPO + EXPO_RED) / 2)):
