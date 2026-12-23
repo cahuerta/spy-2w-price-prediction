@@ -2080,6 +2080,82 @@ def fases_caida(spy_c, entra=0.05, rebota=0.03):
     return fase
 
 
+def red_duracion(spy_c, cada=63, semillas=3, horizonte=21, cerca=3):
+    """Red que aprende cuánto le queda a la baja. Cada día, con lo que se sabe ese día (cuánto cayó desde
+    el máximo, hace cuántos días fue el máximo, días seguidos cayendo, retornos, volatilidad, distancia a la
+    media de 200), predice: (1) la probabilidad de que el fondo esté a 'cerca' días o menos y (2) cuántos
+    días faltan para el fondo (de 0 a 'horizonte'). Se entrena paso a paso: solo con días cuyo futuro ya
+    se conoce (sin mirar adelante) y se reentrena cada 'cada' días."""
+    import torch
+    import torch.nn as nn
+    c = pd.Series(spy_c).ffill().bfill().values.astype(float)
+    T = len(c)
+    r = np.r_[0.0, np.diff(c) / c[:-1]]
+    sr = pd.Series(r)
+    alto = pd.Series(c).rolling(63, min_periods=1).max().values
+    dias_alto = np.array([t - (max(0, t - 62) + int(np.argmax(c[max(0, t - 62):t + 1]))) for t in range(T)])
+    racha = np.zeros(T)
+    for t in range(1, T):
+        racha[t] = racha[t - 1] + 1 if r[t] < 0 else 0
+    m200 = pd.Series(c).rolling(200, min_periods=20).mean().values
+    v21 = sr.rolling(21, min_periods=5).std().values
+    v5 = sr.rolling(5, min_periods=2).std().values
+    def ret(k):
+        return np.r_[np.zeros(k), c[k:] / c[:-k] - 1]
+    X = np.column_stack([c / alto - 1, dias_alto / 63, racha / 5, ret(1), ret(5), ret(10), ret(21),
+                         c / m200 - 1, v21 * 16, v5 / (v21 + 1e-9)])
+    X = np.nan_to_num(X)
+    # lo que se quiere aprender: días hasta el mínimo de los próximos 'horizonte' días
+    dias = np.full(T, np.nan)
+    for t in range(T - horizonte):
+        dias[t] = int(np.argmin(c[t:t + horizonte + 1]))
+    y_cerca = (dias <= cerca).astype(float)
+    p_fondo = np.full(T, np.nan)
+    d_pred = np.full(T, np.nan)
+    inicio = 504
+    for t0 in range(inicio, T, cada):
+        hasta = t0 - horizonte                     # solo días cuyo futuro ya pasó
+        idx = np.arange(0, hasta)
+        bajos = idx[X[idx, 0] <= -0.03]            # se enfoca en los días con baja de 3% o más
+        if len(bajos) >= 60:
+            idx = bajos
+        mu, sd = X[idx].mean(0), X[idx].std(0) + 1e-9
+        xb = torch.tensor((X[idx] - mu) / sd, dtype=torch.float32)
+        yb = torch.tensor(np.column_stack([y_cerca[idx], dias[idx] / horizonte]), dtype=torch.float32)
+        xv = torch.tensor((X[t0:t0 + cada] - mu) / sd, dtype=torch.float32)
+        ap, ad = 0.0, 0.0
+        for s_ in range(semillas):
+            torch.manual_seed(1000 + s_ + t0)
+            net = nn.Sequential(nn.Linear(X.shape[1], 16), nn.Tanh(), nn.Linear(16, 2))
+            opt = torch.optim.Adam(net.parameters(), lr=0.01, weight_decay=1e-3)
+            for _ in range(300):
+                o = net(xb)
+                loss = (nn.functional.binary_cross_entropy_with_logits(o[:, 0], yb[:, 0])
+                        + nn.functional.mse_loss(torch.sigmoid(o[:, 1]), yb[:, 1]))
+                opt.zero_grad(); loss.backward(); opt.step()
+            with torch.no_grad():
+                o = net(xv)
+                ap = ap + torch.sigmoid(o[:, 0]).numpy()
+                ad = ad + torch.sigmoid(o[:, 1]).numpy() * horizonte
+        p_fondo[t0:t0 + cada] = ap / semillas
+        d_pred[t0:t0 + cada] = ad / semillas
+    # qué tan bien aprende (solo días en caída de 5%)
+    f = fases_caida(spy_c, 0.05, 0.03)
+    ok = (f == 1) & ~np.isnan(p_fondo) & ~np.isnan(dias)
+    if ok.sum() > 20:
+        base = y_cerca[ok].mean()
+        acierto = ((p_fondo[ok] >= 0.5) == (y_cerca[ok] == 1)).mean()
+        err = np.abs(d_pred[ok] - dias[ok]).mean()
+        err0 = np.abs(np.median(dias[ok]) - dias[ok]).mean()
+        cor = np.corrcoef(d_pred[ok], dias[ok])[0, 1]
+        print(f"\nRED DE DURACIÓN DE LA BAJA ({ok.sum()} días en caída, sin mirar adelante):")
+        print(f"  ¿el fondo está a {cerca} días o menos? acierta {acierto:.0%} "
+              f"(decir siempre lo más común acierta {max(base, 1 - base):.0%})")
+        print(f"  días que faltan para el fondo: error medio {err:.1f} días (adivinar siempre la mediana: {err0:.1f})"
+              f" · correlación {cor:.2f}")
+    return p_fondo, d_pred
+
+
 def estadisticas_caidas(spy_c, fechas=None):
     """Cuántos días seguidos cae SPY, cuánto duran las caídas y cuánto tarda en rebotar."""
     r = np.diff(spy_c) / spy_c[:-1]
@@ -2464,6 +2540,13 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
                 subida = filas["red grande 21d"] * 0.5 + filas["rebote 5d (solo)"] * 0.5
                 filas["caída 5%→SPY, rebote 3%→mitad red/mitad rebotes"] = np.where(
                     f == 1, spy_w, np.where(f == 2, subida, actual))
+                # la red de duración decide, en cada día de caída, si sigue bajando o si ya viene el fondo
+                p_fondo, _ = red_duracion(SPY_C)
+                sigue = ((f == 1) & (np.nan_to_num(p_fondo, nan=1.0)[:, None] < 0.5))
+                fondo = ((f == 1) & (np.nan_to_num(p_fondo, nan=0.0)[:, None] >= 0.5))
+                filas["red duración: sigue bajando→SPY, fondo→actual"] = np.where(sigue, spy_w, actual)
+                filas["red duración: sigue bajando→mitad en efectivo"] = np.where(sigue, actual * 0.5, actual)
+                filas["red duración: fondo→todo a rebotes"] = np.where(fondo, filas["rebote 5d (solo)"], actual)
             # tope por rubro sobre el total de la cuenta (carteras + rebotes juntos)
             for tp in (0.40, 0.30):
                 filas[f"actual con tope {tp * 100:.0f}% por sector"] = tope_sector(actual, sectores, tp)

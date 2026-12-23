@@ -1,0 +1,36 @@
+name: Validar red de duración de la baja
+
+# Red que aprende cuántos días le quedan a la baja de SPY (si sigue bajando o ya viene el fondo) y lo usa
+# para refugiarse en SPY, bajar a mitad efectivo o ir todo a rebotes. 4 redes para caber en 6 horas.
+on:
+  workflow_dispatch:
+    inputs:
+      semillas:
+        description: "Redes a entrenar (4 = las de siempre; 4@10 = otras 5, para confirmar)"
+        default: "4"
+
+jobs:
+  duracion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install alpaca-py pandas numpy requests lxml
+      - name: Actual vs refugio en SPY durante las caídas (10 años, SIP)
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+        run: python -u validar_red.py --seeds ${{ inputs.semillas }} --sin-noticias --feed sip --years 10 --alertas 2>&1 | tee resultados_duracion.txt; exit ${PIPESTATUS[0]}
+      - name: Mostrar resultado en el resumen
+        if: always()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 300 resultados_duracion.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
