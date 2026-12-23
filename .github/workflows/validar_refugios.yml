@@ -1,0 +1,42 @@
+name: Validar refugios (qué sube cuando el mercado o tecnología bajan)
+
+# La red de refugios aprende SOLO de los días en que cayó SPY (job spy) o tecnología XLK (job tec) y
+# descubre sola qué acciones suben, o caen menos, en las caídas. En mercado débil, el efectivo libre va a
+# esos refugios (en vez de los rebotes, o mitad y mitad). Misma red actual con alertas; 3 redes
+# principales + 2 de refugio por tramo para caber en el límite de 6 horas de GitHub.
+on:
+  workflow_dispatch:
+    inputs:
+      semillas:
+        description: "Redes principales (3 = las de siempre; 3@10 = otras 3, para confirmar)"
+        default: "3"
+
+jobs:
+  refugios:
+    strategy:
+      fail-fast: false
+      matrix:
+        tipo: [spy, tec]
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install alpaca-py pandas numpy requests lxml
+      - name: Actual vs refugios (10 años, SIP)
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+        run: python -u validar_red.py --seeds ${{ inputs.semillas }} --sin-noticias --feed sip --years 10 --alertas --refugio ${{ matrix.tipo }} --seeds-refugio 2 2>&1 | tee resultados_refugios.txt
+      - name: Mostrar resultado en el resumen
+        if: always()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 300 resultados_refugios.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

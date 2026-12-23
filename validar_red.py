@@ -80,6 +80,9 @@ BENCH = "SPY"
 CONTEXTO = ["VIXY", "TLT", "IEF", "SHY", "UUP", "GLD", "USO",
             "XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLB", "XLU", "XLRE", "XLC"]
 CREDITO = ["HYG", "LQD"]     # bonos de empresas riesgosas y de empresas sólidas (solo para la salud del mercado)
+REFUGIO = None              # red de refugios: aprende solo de los días en que cae SPY ("spy") o tecnología ("tec")
+SEEDS_REFUGIO = 2           # redes de refugio por tramo (aprenden con menos días: los de caída)
+XLK_FWD = None              # [días, horizontes] retorno futuro de tecnología (XLK), para la red de refugios
 SALUD = False               # red de salud del mercado: amplitud, miedo y crédito deciden cuánto invertir (--salud)
 SECTOR_ETF = {
     "Information Technology": "XLK", "Financials": "XLF", "Energy": "XLE", "Health Care": "XLV",
@@ -110,6 +113,7 @@ EXPO_RED = None             # [días] cuánto invertir según la red que predice
 PRED_RED = {}               # predicciones de la red grande por horizonte (para la tabla de mismos días)
 PRED_CAL = {}               # red del carril calidad
 PRED_CRE = {}               # red del carril crecimiento
+PRED_REF = {}               # red de refugios (acciones que suben, o caen menos, cuando el mercado baja)
 CARRIL_P = {}               # predicciones completas por carril ("cal", "cre")
 CARRILES_OFF = False        # --sin-carriles
 SPY_FWD = None              # [días, horizontes] retorno futuro de SPY (para el objetivo 'alfa')
@@ -1095,6 +1099,13 @@ def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=Non
     for hi, hz in enumerate(HORIZONTES):
         SPY_FWD[: T - 1 - hz, hi] = spy_op[1 + hz:T] / spy_op[1:T - hz] - 1.0
     BETA_T = betas_rodantes(R, spyR)
+    global XLK_FWD
+    XLK_FWD = None
+    if "XLK" in o.columns:
+        xo = o["XLK"].values
+        XLK_FWD = np.full((T, len(HORIZONTES)), np.nan)
+        for hi, hz in enumerate(HORIZONTES):
+            XLK_FWD[: T - 1 - hz, hi] = xo[1 + hz:T] / xo[1:T - hz] - 1.0
 
     global FILTRO, EXPO
     # tendencia por acción: no comprar las que van bajo su promedio de 200 días
@@ -1504,6 +1515,23 @@ def correr_walk_forward(F, Y, tr_list, gap, seeds, epochs, modelo="fila", frac=1
                           f"mejor época {ep}, pérdida val {vl:.4f}, {time.time() - t0:.0f}s", flush=True)
                 bloque_p = np.full((b - a + 1, N, H), -1e3)    # las que no están: al fondo
                 bloque_p[:, sel] = acum_b / seeds
+                if REFUGIO and nombre == "una red, todas" and 21 in HORIZONTES:
+                    # red de refugios: la misma red, pero aprende SOLO de los días en que el mercado (o
+                    # tecnología) cayó en los 21 días siguientes. Así descubre sola qué acciones suben, o
+                    # caen menos, en las caídas. Usa solo días pasados del tramo (sin mirar el futuro de la prueba).
+                    base_ = (SPY_FWD if REFUGIO == "spy" else XLK_FWD)[:, HORIZONTES.index(21)]
+                    cae = np.nan_to_num(base_, nan=0.0) < 0
+                    r_tr = d_tr[cae[d_tr]]
+                    r_va = d_va[cae[d_va]] if cae[d_va].sum() >= 20 else d_va
+                    acum_r = np.zeros_like(acum_b)
+                    for s_ in range(SEEDS_REFUGIO):
+                        t0 = time.time()
+                        net, ep, vl = entrenar_bloque(Fs, Yps, r_tr, r_va, seed=SEMILLA0 + 100 + s_,
+                                                      epochs=epochs, frac=frac, objetivo=objetivo)
+                        acum_r += predecir_bloque(net, Fs, d_te)
+                        print(f"  tramo {k}/{len(tr_list)} [refugios {REFUGIO}] semilla {s_}: {len(r_tr)} días de caída, "
+                              f"mejor época {ep}, pérdida val {vl:.4f}, {time.time() - t0:.0f}s", flush=True)
+                    CARRIL_P.setdefault("ref", np.full((T, N, H), -1e3))[a:b + 1, sel] = acum_r / SEEDS_REFUGIO
                 return bloque_p
 
             pred[a:b + 1] = entrenar_sel(np.where(FILTRO[t_fin])[0], "una red, todas")
@@ -1668,6 +1696,9 @@ def crear_parser():
                     help="fracción de días de entrenamiento usada por época en la red en bloque (acelera)")
     ap.add_argument("--madurar", action="store_true",
                     help="la red no nace de nuevo en cada tramo: sigue desde lo que sabía y repasa toda su historia")
+    ap.add_argument("--refugio", type=str.lower, choices=["spy", "tec"], default=None,
+                    help="red de refugios: aprende solo de los días en que cae SPY (spy) o tecnología (tec)")
+    ap.add_argument("--seeds-refugio", type=int, default=2, help="redes de refugio por tramo")
     ap.add_argument("--salud", action="store_true",
                     help="red de salud del mercado (amplitud, miedo, crédito) que decide cuánto invertir")
     ap.add_argument("--alertas", action="store_true",
@@ -1721,10 +1752,12 @@ def preparar(args):
     torch.set_num_threads(os.cpu_count() or 1)
     HORIZONTES = tuple(int(x) for x in args.horizontes.split(","))
     CARRILES_OFF = not args.con_carriles
-    global MACRO, FEED, GRAFO, MADURAR, ALERTAS, SALUD
+    global MACRO, FEED, GRAFO, MADURAR, ALERTAS, SALUD, REFUGIO, SEEDS_REFUGIO
     GRAFO = getattr(args, "grafo", False)
     ALERTAS = getattr(args, "alertas", False)
     SALUD = getattr(args, "salud", False)
+    REFUGIO = getattr(args, "refugio", None)
+    SEEDS_REFUGIO = getattr(args, "seeds_refugio", 2)
     MADURAR = getattr(args, "madurar", False)
     MACRO = getattr(args, "macro", "no")
     FEED = getattr(args, "feed", "iex")
@@ -2332,6 +2365,16 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
                     llenar("_r", lambda a, b, p5=p5: base_escalonada(p5, a, b, 5, cada=5, partes=5))
                     filas[f"actual sin el {q * 100:.0f}% más peligroso"] = (
                         filas.pop("_c") * EXPO[:, None] + filas.pop("_r") * ef)
+            # refugios: en mercado débil, el efectivo libre va a lo que eligió la red de refugios
+            # (en vez de los rebotes, o mitad y mitad). Las carteras de 21 días no cambian.
+            if 21 in PRED_REF:
+                pref = np.nan_to_num(PRED_REF[21], nan=-9.0)
+                llenar(f"refugios {REFUGIO} 21d (solo)", lambda a, b: base_escalonada(pref, a, b, args.k, cada=21))
+                ref_ = filas[f"refugios {REFUGIO} 21d (solo)"]
+                base21 = filas["red grande 21d"] * EXPO[:, None]
+                filas[f"actual con refugios {REFUGIO} en vez de rebotes"] = base21 + ref_ * ef
+                filas[f"actual con mitad rebotes / mitad refugios {REFUGIO}"] = (
+                    base21 + (filas["rebote 5d (solo)"] * 0.5 + ref_ * 0.5) * ef)
             # tope por rubro sobre el total de la cuenta (carteras + rebotes juntos)
             for tp in (0.40, 0.30):
                 filas[f"actual con tope {tp * 100:.0f}% por sector"] = tope_sector(actual, sectores, tp)
@@ -2492,6 +2535,8 @@ def ejecutar(modelo, args, F, Y, R, spyR, tr_list, gap):
                 PRED_CAL[h] = CARRIL_P["cal"][:, :, hi]
             if "cre" in CARRIL_P:
                 PRED_CRE[h] = CARRIL_P["cre"][:, :, hi]
+            if "ref" in CARRIL_P:
+                PRED_REF[h] = CARRIL_P["ref"][:, :, hi]
 
     B = betas_rodantes(R, spyR)
     if GATES_LOG and GRUPOS:
