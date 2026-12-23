@@ -1209,7 +1209,8 @@ def entrenar(Fn, Ys, tr, va, seed, epochs):
             malas += 1
             if malas >= PACIENCIA:
                 break
-    net.load_state_dict(estado)
+    if estado is not None:          # si la validación nunca dio un número (muy pocos días), queda la última
+        net.load_state_dict(estado)
     net.eval()
     return net, ep_mejor, mejor
 
@@ -1355,7 +1356,8 @@ def entrenar_bloque(Fn, Ys, dias_tr, dias_va, seed, epochs, batch_dias=8, pacien
             malas += 1
             if malas >= paciencia:
                 break
-    net.load_state_dict(estado)
+    if estado is not None:          # si la validación nunca dio un número (muy pocos días), queda la última
+        net.load_state_dict(estado)
     net.eval()
     return net, ep_mejor, mejor
 
@@ -1521,7 +1523,7 @@ def correr_walk_forward(F, Y, tr_list, gap, seeds, epochs, modelo="fila", frac=1
                     # caen menos, en las caídas. Usa solo días pasados del tramo (sin mirar el futuro de la prueba).
                     base_ = (SPY_FWD if REFUGIO == "spy" else XLK_FWD)[:, HORIZONTES.index(21)]
                     cae = np.nan_to_num(base_, nan=0.0) < 0
-                    r_tr = d_tr[cae[d_tr]]
+                    r_tr = d_tr[cae[d_tr]] if cae[d_tr].sum() >= 40 else d_tr   # pocos días de caída: usa todos
                     r_va = d_va[cae[d_va]] if cae[d_va].sum() >= 20 else d_va
                     acum_r = np.zeros_like(acum_b)
                     for s_ in range(SEEDS_REFUGIO):

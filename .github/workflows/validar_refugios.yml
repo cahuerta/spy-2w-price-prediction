@@ -10,13 +10,16 @@ on:
       semillas:
         description: "Redes principales (3 = las de siempre; 3@10 = otras 3, para confirmar)"
         default: "3"
+      tipos:
+        description: 'Qué refugios probar: ["spy","tec"], ["tec"] o ["spy"]'
+        default: '["spy","tec"]'
 
 jobs:
   refugios:
     strategy:
       fail-fast: false
       matrix:
-        tipo: [spy, tec]
+        tipo: ${{ fromJSON(inputs.tipos) }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
@@ -33,7 +36,7 @@ jobs:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
-        run: python -u validar_red.py --seeds ${{ inputs.semillas }} --sin-noticias --feed sip --years 10 --alertas --refugio ${{ matrix.tipo }} --seeds-refugio 2 2>&1 | tee resultados_refugios.txt
+        run: python -u validar_red.py --seeds ${{ inputs.semillas }} --sin-noticias --feed sip --years 10 --alertas --refugio ${{ matrix.tipo }} --seeds-refugio 2 2>&1 | tee resultados_refugios.txt; exit ${PIPESTATUS[0]}
       - name: Mostrar resultado en el resumen
         if: always()
         run: |
