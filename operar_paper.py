@@ -201,14 +201,22 @@ def correr():
         hechas = rotaciones_hechas()
         atrasadas = [j for j in range(PARTES) if posiciones and j not in rota_hoy and ult[j] > hechas.get(str(j), 0)]
         rotan = sorted(set(rota_hoy) | set(atrasadas))
-        # rebotes: solo si queda efectivo libre; cada día rota una parte (o todas las que estén atrasadas)
+        # rebotes: solo si queda efectivo libre; cada día rota UNA parte, como en la validación. Si hay varias
+        # atrasadas (GitHub no corrió algún día), se renueva solo la más antigua: renovarlas todas el mismo día
+        # las dejaría con las mismas acciones (pasó el 18-dic). Las partes que aún no existen se llenan todas.
         reb_guard = rebotes_guardados()
         reb_toca = {}
         if expo_hoy < 1 and USO_EFECTIVO > 0:
+            vencidas = []
             for j in range(PARTES_R):
                 ult_r = n_hoy - ((n_hoy - j) % CADA_R)
-                if j not in reb_guard or reb_guard[j][0] < ult_r or args.forzar:
+                if j not in reb_guard or args.forzar:
                     reb_toca[j] = ult_r
+                elif reb_guard[j][0] < ult_r:
+                    vencidas.append((reb_guard[j][0], j, ult_r))
+            if vencidas:
+                _, j, ult_r = min(vencidas)        # la que lleva más tiempo sin renovarse
+                reb_toca[j] = ult_r
         motivo = ("forzado" if args.forzar else "cuenta sin acciones" if not posiciones else
                   f"rota la cartera {', '.join(str(j + 1) for j in rotan)}"
                   + (" (pendiente de un día anterior)" if atrasadas else "") if rotan else
