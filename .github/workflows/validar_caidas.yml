@@ -1,0 +1,36 @@
+name: Validar caídas (refugio en SPY y rebote)
+
+# Mide cuántos días seguidos cae SPY, cuánto duran las caídas y cuándo rebota. Prueba refugiarse en SPY
+# mientras dura la caída y volver a la red + rebotes al rebotar. 4 redes para caber holgado en 6 horas.
+on:
+  workflow_dispatch:
+    inputs:
+      semillas:
+        description: "Redes a entrenar (4 = las de siempre; 4@10 = otras 5, para confirmar)"
+        default: "4"
+
+jobs:
+  caidas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install alpaca-py pandas numpy requests lxml
+      - name: Actual vs refugio en SPY durante las caídas (10 años, SIP)
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+        run: python -u validar_red.py --seeds ${{ inputs.semillas }} --sin-noticias --feed sip --years 10 --alertas 2>&1 | tee resultados_caidas.txt; exit ${PIPESTATUS[0]}
+      - name: Mostrar resultado en el resumen
+        if: always()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 300 resultados_caidas.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

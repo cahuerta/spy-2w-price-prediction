@@ -80,6 +80,7 @@ BENCH = "SPY"
 CONTEXTO = ["VIXY", "TLT", "IEF", "SHY", "UUP", "GLD", "USO",
             "XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLB", "XLU", "XLRE", "XLC"]
 CREDITO = ["HYG", "LQD"]     # bonos de empresas riesgosas y de empresas sólidas (solo para la salud del mercado)
+SPY_C = None                # [días] cierre de SPY (para medir caídas y rebotes)
 REFUGIO = None              # red de refugios: aprende solo de los días en que cae SPY ("spy") o tecnología ("tec")
 SEEDS_REFUGIO = 2           # redes de refugio por tramo (aprenden con menos días: los de caída)
 XLK_FWD = None              # [días, horizontes] retorno futuro de tecnología (XLK), para la red de refugios
@@ -1107,7 +1108,8 @@ def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=Non
         for hi, hz in enumerate(HORIZONTES):
             XLK_FWD[: T - 1 - hz, hi] = xo[1 + hz:T] / xo[1:T - hz] - 1.0
 
-    global FILTRO, EXPO
+    global FILTRO, EXPO, SPY_C
+    SPY_C = c[BENCH].values.astype(float)
     # tendencia por acción: no comprar las que van bajo su promedio de 200 días
     tendencia = (c[tickers] >= c[tickers].rolling(200, min_periods=120).mean()).values
     if CALIDAD is not None:
@@ -2050,6 +2052,78 @@ def tope_sector(W, sectores, tope=0.40):
     return W
 
 
+def fases_caida(spy_c, entra=0.05, rebota=0.03):
+    """Fase de cada día, con lo que se sabe ese día: 1 = en caída (SPY bajó 'entra' desde su máximo de
+    3 meses), 2 = rebotando (ya subió 'rebota' desde el mínimo de la caída; dura hasta volver al máximo
+    o 21 días), 0 = normal."""
+    T = len(spy_c)
+    fase = np.zeros(T, dtype=np.int8)
+    estado, minimo, maximo, dias_reb = 0, 0.0, 0.0, 0
+    for t in range(T):
+        p = spy_c[t]
+        alto = np.nanmax(spy_c[max(0, t - 62):t + 1])
+        if estado == 0:
+            if p <= alto * (1 - entra):
+                estado, minimo, maximo = 1, p, alto
+        elif estado == 1:
+            minimo = min(minimo, p)
+            if p >= minimo * (1 + rebota):
+                estado, dias_reb = 2, 0
+        elif estado == 2:
+            dias_reb += 1
+            if p <= minimo:                       # volvió a caer: otra vez en caída
+                estado = 1
+                minimo = p
+            elif p >= maximo or dias_reb >= 21:
+                estado = 0
+        fase[t] = estado
+    return fase
+
+
+def estadisticas_caidas(spy_c, fechas=None):
+    """Cuántos días seguidos cae SPY, cuánto duran las caídas y cuánto tarda en rebotar."""
+    r = np.diff(spy_c) / spy_c[:-1]
+    rachas, n = [], 0
+    for x in r:
+        if x < 0:
+            n += 1
+        elif n:
+            rachas.append(n)
+            n = 0
+    rachas = np.array(rachas) if rachas else np.array([0])
+    print("\nDÍAS SEGUIDOS QUE CAE SPY (10 años):")
+    for k in range(1, 7):
+        cuantas = (rachas == k).sum() if k < 6 else (rachas >= 6).sum()
+        print(f"  {k}{'+' if k == 6 else ''} días: {cuantas} veces ({cuantas / len(rachas):.0%})")
+    # probabilidad de que suba al día siguiente después de n días cayendo
+    for k in range(1, 6):
+        idx = [i for i in range(k, len(r) - 1) if all(r[i - j] < 0 for j in range(k))]
+        if idx:
+            sube = np.mean([r[i + 1] > 0 for i in idx])
+            print(f"  después de {k} día(s) cayendo, al día siguiente sube el {sube:.0%} de las veces ({len(idx)} casos)")
+    for entra in (0.05, 0.08, 0.10):
+        f = fases_caida(spy_c, entra=entra)
+        epis, t = [], 0
+        while t < len(f):
+            if f[t] == 1 and (t == 0 or f[t - 1] != 1):
+                t0 = t
+                while t < len(f) and f[t] == 1:
+                    t += 1
+                caida = t - t0
+                ini = np.nanmax(spy_c[max(0, t0 - 62):t0 + 1])
+                fondo = np.nanmin(spy_c[t0:t]) if t > t0 else spy_c[t0]
+                # cuántos días hasta volver al máximo anterior
+                vuelta = next((u - t for u in range(t, len(spy_c)) if spy_c[u] >= ini), None)
+                epis.append((caida, fondo / ini - 1, vuelta))
+            t += 1
+        if epis:
+            d = np.array([e[0] for e in epis]); p = np.array([e[1] for e in epis])
+            v = np.array([e[2] for e in epis if e[2] is not None])
+            print(f"  caídas de {entra:.0%} o más: {len(epis)} · duran (de la señal al rebote) mediana {np.median(d):.0f} días"
+                  f" (máx {d.max()}) · bajan en total mediana {np.median(p):.1%} (peor {p.min():.1%})"
+                  + (f" · vuelven al máximo en mediana {np.median(v):.0f} días más" if len(v) else ""))
+
+
 def con_tope(W, tope=0.10):
     """Ninguna acción pasa de 'tope' del total; lo que sobra queda en efectivo."""
     W = W.copy()
@@ -2377,6 +2451,19 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
                 filas[f"actual con refugios {REFUGIO} en vez de rebotes"] = base21 + ref_ * ef
                 filas[f"actual con mitad rebotes / mitad refugios {REFUGIO}"] = (
                     base21 + (filas["rebote 5d (solo)"] * 0.5 + ref_ * 0.5) * ef)
+            # caídas: mientras SPY está en caída, la cuenta se refugia en SPY (no perder más que el mercado);
+            # al rebotar, la red + rebotes aprovechan la subida
+            if SPY_C is not None:
+                estadisticas_caidas(SPY_C)
+                spy_w = np.zeros_like(actual)
+                spy_w[:, -1] = 1.0
+                for entra, rebota in ((0.05, 0.03), (0.08, 0.05)):
+                    f = fases_caida(SPY_C, entra, rebota)[:, None]
+                    filas[f"caída {entra:.0%}→SPY, rebote {rebota:.0%}→actual"] = np.where(f == 1, spy_w, actual)
+                f = fases_caida(SPY_C, 0.05, 0.03)[:, None]
+                subida = filas["red grande 21d"] * 0.5 + filas["rebote 5d (solo)"] * 0.5
+                filas["caída 5%→SPY, rebote 3%→mitad red/mitad rebotes"] = np.where(
+                    f == 1, spy_w, np.where(f == 2, subida, actual))
             # tope por rubro sobre el total de la cuenta (carteras + rebotes juntos)
             for tp in (0.40, 0.30):
                 filas[f"actual con tope {tp * 100:.0f}% por sector"] = tope_sector(actual, sectores, tp)
