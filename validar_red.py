@@ -1958,6 +1958,36 @@ def escalonada_confianza(S, t0, t1, k=10, cada=21, partes=3):
     return B
 
 
+def tope_sector(W, sectores, tope=0.40):
+    """Ningún sector pasa de 'tope' de la cuenta (sumando carteras y rebotes). Lo que sobra se reparte,
+    en la misma proporción, entre las acciones de los otros sectores que ya se tienen; si no hay, queda
+    en efectivo. No elige acciones nuevas: solo cambia cuánto se pone en cada una."""
+    W = W.copy()
+    sec = np.array([s_ if s_ else "?" for s_ in sectores] + ["_efectivo"])
+    nombres = [x for x in set(sec) if x != "_efectivo"]
+    idx = {x: np.where(sec == x)[0] for x in nombres}
+    for t in range(W.shape[0]):
+        fila = W[t]
+        for _ in range(4):
+            sumas = {x: fila[ix].sum() for x, ix in idx.items()}
+            pasados = [x for x, v in sumas.items() if v > tope + 1e-6]
+            if not pasados:
+                break
+            sobra = 0.0
+            for x in pasados:
+                f = tope / sumas[x]
+                sobra += sumas[x] - tope
+                fila[idx[x]] *= f
+            partes_o = [idx[x] for x in nombres if x not in pasados and sumas[x] < tope]
+            otros = np.concatenate(partes_o) if partes_o else np.array([], dtype=int)
+            base = fila[otros].sum() if len(otros) else 0.0
+            if base <= 0:
+                break                                    # sin otras acciones: lo que sobra queda en efectivo
+            fila[otros] += sobra * fila[otros] / base
+        W[t] = fila
+    return W
+
+
 def con_tope(W, tope=0.10):
     """Ninguna acción pasa de 'tope' del total; lo que sobra queda en efectivo."""
     W = W.copy()
@@ -2275,6 +2305,9 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
                     llenar("_r", lambda a, b, p5=p5: base_escalonada(p5, a, b, 5, cada=5, partes=5))
                     filas[f"actual sin el {q * 100:.0f}% más peligroso"] = (
                         filas.pop("_c") * EXPO[:, None] + filas.pop("_r") * ef)
+            # tope por rubro sobre el total de la cuenta (carteras + rebotes juntos)
+            for tp in (0.40, 0.30):
+                filas[f"actual con tope {tp * 100:.0f}% por sector"] = tope_sector(actual, sectores, tp)
         # red de mercado (sociología económica) en vez de la regla fija, y el promedio de las dos
         if EXPO_RED is not None and "red grande 21d" in filas:
             for txt, ex in (("red mercado", EXPO_RED), ("regla + red mercado", (EXPO + EXPO_RED) / 2)):
