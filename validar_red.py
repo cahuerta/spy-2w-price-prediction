@@ -79,6 +79,8 @@ BENCH = "SPY"
 # Variables de contexto (mismo feed de Alpaca, sin otra llave). VIXY = volatilidad esperada (VIX).
 CONTEXTO = ["VIXY", "TLT", "IEF", "SHY", "UUP", "GLD", "USO",
             "XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLB", "XLU", "XLRE", "XLC"]
+CREDITO = ["HYG", "LQD"]     # bonos de empresas riesgosas y de empresas sólidas (solo para la salud del mercado)
+SALUD = False               # red de salud del mercado: amplitud, miedo y crédito deciden cuánto invertir (--salud)
 SECTOR_ETF = {
     "Information Technology": "XLK", "Financials": "XLF", "Energy": "XLE", "Health Care": "XLV",
     "Consumer Discretionary": "XLY", "Consumer Staples": "XLP", "Industrials": "XLI",
@@ -202,7 +204,7 @@ def descargar_alpaca(years, cache, refrescar, tickers, raw=False):
     cli = StockHistoricalDataClient(key, secret)
     fin = datetime.now(timezone.utc) - timedelta(days=1)
     ini = fin - timedelta(days=int(365.25 * years) + 10)
-    todos = list(dict.fromkeys(tickers if raw else tickers + [BENCH] + CONTEXTO))
+    todos = list(dict.fromkeys(tickers if raw else tickers + [BENCH] + CONTEXTO + (CREDITO if SALUD else [])))
     print(f"Descargando {len(todos)} símbolos desde Alpaca (feed {FEED.upper()})...", flush=True)
     partes = []
     for i in range(0, len(todos), 100):
@@ -283,7 +285,7 @@ def limpiar(p):
     for k in ("open", "high", "low", "close"):
         p[k] = p[k].ffill(limit=3)
     p["volume"] = p["volume"].fillna(0.0)
-    cols = [c for c in p["close"].columns if c != BENCH and c not in CONTEXTO]
+    cols = [c for c in p["close"].columns if c != BENCH and c not in CONTEXTO and c not in CREDITO]
     malos = [c for c in cols if any(p[k][c].isna().any() for k in ("open", "high", "low", "close"))]
     buenos = [c for c in cols if c not in malos]
     if malos:
@@ -1035,8 +1037,8 @@ def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=Non
         GRUPOS = {nom: [NF_PRECIO + i for i in idx] for nom, idx in g.items()}
     global XMKT
     XMKT = None
-    if macro is not None:
-        vm = variables_macro(macro, c.index)
+    if macro is not None or SALUD:
+        vm = variables_macro(macro, c.index) if macro is not None else pd.DataFrame(index=c.index)
         # mercado: tendencia y volatilidad de SPY y del índice de volatilidad (lo que ya mira la regla fija)
         sp = c[BENCH]
         vm["spy_20d"] = np.log(sp / sp.shift(20))
@@ -1045,6 +1047,28 @@ def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=Non
         vm["spy_vol20"] = ret1[BENCH].rolling(20, min_periods=10).std() * np.sqrt(252)
         if "VIXY" in c.columns:
             vm["vixy_vs_1a"] = np.log(c["VIXY"] / c["VIXY"].rolling(252, min_periods=120).mean())
+        if SALUD:
+            # salud interna del mercado: antes de las grandes caídas el índice sigue arriba, pero cada vez
+            # con menos acciones detrás (amplitud), más nervios y el crédito riesgoso cayendo primero
+            ca = c[tickers]
+            ma200 = ca.rolling(200, min_periods=120).mean()
+            ma50 = ca.rolling(50, min_periods=30).mean()
+            vm["amplitud_200"] = (ca > ma200).where(ma200.notna()).mean(axis=1)
+            vm["amplitud_50"] = (ca > ma50).where(ma50.notna()).mean(axis=1)
+            vm["amplitud_50_cambio"] = vm["amplitud_50"] - vm["amplitud_50"].shift(20)
+            alto = ca.rolling(252, min_periods=120).max()
+            bajo = ca.rolling(252, min_periods=120).min()
+            vm["maximos_menos_minimos"] = ((ca >= alto * 0.98).where(alto.notna()).mean(axis=1)
+                                           - (ca <= bajo * 1.02).where(bajo.notna()).mean(axis=1))
+            vm["dispersion_20d"] = np.log(ca / ca.shift(20)).std(axis=1)
+            vm["divergencia"] = vm["spy_vs_200"] - (vm["amplitud_200"] - 0.5)    # índice arriba sin acciones detrás
+            pc = p["close"]
+            if all(x in pc.columns for x in CREDITO):
+                cr = np.log(pc["HYG"] / pc["LQD"]).reindex(c.index).ffill()
+                vm["credito_vs_60d"] = cr - cr.rolling(60, min_periods=30).mean()
+                vm["credito_20d"] = cr - cr.shift(20)
+            print(f"Salud del mercado: {len(vm.columns)} variables (amplitud, máximos/mínimos, dispersión, miedo"
+                  + (", crédito" if all(x in pc.columns for x in CREDITO) else ", sin datos de crédito") + ").")
         XMKT = np.nan_to_num(vm.values.astype(np.float32))
         if MACRO == "todo":                        # filosofía nueva dentro de la red que elige acciones
             Fm = np.repeat(XMKT[:, None, :len(SERIES_FRED) + 1], N, axis=1)
@@ -1644,6 +1668,8 @@ def crear_parser():
                     help="fracción de días de entrenamiento usada por época en la red en bloque (acelera)")
     ap.add_argument("--madurar", action="store_true",
                     help="la red no nace de nuevo en cada tramo: sigue desde lo que sabía y repasa toda su historia")
+    ap.add_argument("--salud", action="store_true",
+                    help="red de salud del mercado (amplitud, miedo, crédito) que decide cuánto invertir")
     ap.add_argument("--alertas", action="store_true",
                     help="capa de alertas: señales de que una empresa se rompe (Munger invertido)")
     ap.add_argument("--grafo", action="store_true",
@@ -1695,9 +1721,10 @@ def preparar(args):
     torch.set_num_threads(os.cpu_count() or 1)
     HORIZONTES = tuple(int(x) for x in args.horizontes.split(","))
     CARRILES_OFF = not args.con_carriles
-    global MACRO, FEED, GRAFO, MADURAR, ALERTAS
+    global MACRO, FEED, GRAFO, MADURAR, ALERTAS, SALUD
     GRAFO = getattr(args, "grafo", False)
     ALERTAS = getattr(args, "alertas", False)
+    SALUD = getattr(args, "salud", False)
     MADURAR = getattr(args, "madurar", False)
     MACRO = getattr(args, "macro", "no")
     FEED = getattr(args, "feed", "iex")
