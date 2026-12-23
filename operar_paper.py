@@ -159,7 +159,36 @@ def objetivo_red(previo, expo_hoy, recalcular, guardadas, rebotes_calc, rebotes_
         for j in sorted(reb):
             for t in reb[j][2]:
                 objetivo[t] = objetivo.get(t, 0.0) + libre / (K_R * PARTES_R)
-    return objetivo, carts, reb
+    return tope_por_sector(objetivo), carts, reb
+
+
+TOPE_SECTOR = 0.40   # ningún sector pasa del 40% de la cuenta (carteras + rebotes); validado 2 veces (dic 2026)
+
+
+def tope_por_sector(objetivo, tope=TOPE_SECTOR):
+    """Igual que vr.tope_sector en la validación: si un sector pasa del tope, se baja a ese tope y lo que
+    sobra se reparte, en la misma proporción, entre las acciones que ya se tienen de los otros sectores
+    (sin elegir acciones nuevas). Si no hay otras, queda en efectivo."""
+    if not objetivo:
+        return objetivo
+    if not vr.SECTOR_DE:
+        try:
+            vr.obtener_universo(vr.crear_parser().parse_args([]).universo)   # llena el sector de cada acción
+        except Exception as e:  # noqa: BLE001
+            print(f"No pude leer los sectores ({e}): va sin tope por sector.")
+            return objetivo
+    tk = list(objetivo)
+    sec = [vr.SECTOR_DE.get(t) for t in tk]
+    W = np.array([[objetivo[t] for t in tk] + [0.0]])
+    W = vr.tope_sector(W, sec, tope)
+    nuevo = {t: float(W[0, i]) for i, t in enumerate(tk) if W[0, i] > 0}
+    antes = {}
+    for t, s_ in zip(tk, sec):
+        antes[s_ or "?"] = antes.get(s_ or "?", 0.0) + objetivo[t]
+    pasados = {s_: v for s_, v in antes.items() if v > tope + 1e-6}
+    if pasados:
+        print("Tope por sector (" + f"{tope:.0%}): " + ", ".join(f"{s_} {v:.0%} -> {tope:.0%}" for s_, v in pasados.items()))
+    return nuevo
 
 
 def main():
