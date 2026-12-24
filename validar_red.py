@@ -2031,7 +2031,7 @@ def escalonada_confianza(S, t0, t1, k=10, cada=21, partes=3):
     return B
 
 
-def tope_sector(W, sectores, tope=0.40):
+def tope_sector(W, sectores, tope=0.40, a_spy=False):
     """Ningún sector pasa de 'tope' de la cuenta (sumando carteras y rebotes). Lo que sobra se reparte,
     en la misma proporción, entre las acciones de los otros sectores que ya se tienen; si no hay, queda
     en efectivo. No elige acciones nuevas: solo cambia cuánto se pone en cada una."""
@@ -2041,6 +2041,15 @@ def tope_sector(W, sectores, tope=0.40):
     idx = {x: np.where(sec == x)[0] for x in nombres}
     for t in range(W.shape[0]):
         fila = W[t]
+        if a_spy:
+            # variante: lo que pasa del tope va a SPY (acompaña al mercado en vez de quedar en efectivo)
+            for x, ix in idx.items():
+                v = fila[ix].sum()
+                if v > tope + 1e-6:
+                    fila[ix] *= tope / v
+                    fila[-1] += v - tope
+            W[t] = fila
+            continue
         for _ in range(4):
             sumas = {x: fila[ix].sum() for x, ix in idx.items()}
             pasados = [x for x, v in sumas.items() if v > tope + 1e-6]
@@ -2057,6 +2066,47 @@ def tope_sector(W, sectores, tope=0.40):
             if base <= 0:
                 break                                    # sin otras acciones: lo que sobra queda en efectivo
             fila[otros] += sobra * fila[otros] / base
+        W[t] = fila
+    return W
+
+
+def tope_tema(W, R, tope=0.40, corr=0.6, ventana=120, cada=5):
+    """Tope por TEMA en vez de sector: las acciones que se mueven juntas (correlación de sus retornos de
+    los últimos 'ventana' días mayor a 'corr') forman un tema, aunque estén en sectores distintos. Ningún
+    tema pasa de 'tope' de la cuenta; lo que sobra va a SPY. Los temas se recalculan cada 'cada' días."""
+    W = W.copy()
+    T, N1 = W.shape
+    Rn = np.nan_to_num(R)
+    grupos = []
+    for t in range(T):
+        fila = W[t]
+        held = np.where(fila[:-1] > 1e-6)[0]
+        if len(held) < 2:
+            continue
+        if t % cada == 0 or not grupos:
+            x = Rn[max(0, t - ventana + 1):t + 1, held]
+            sd = x.std(0)
+            c = np.corrcoef(x.T) if (sd > 0).all() and len(x) > 20 else np.eye(len(held))
+            c = np.nan_to_num(c)
+            # temas = grupos conectados por correlación alta
+            sin = list(range(len(held)))
+            grupos = []
+            while sin:
+                pila, g = [sin.pop(0)], []
+                while pila:
+                    i = pila.pop()
+                    g.append(i)
+                    vec = [j for j in sin if c[i, j] > corr]
+                    for j in vec:
+                        sin.remove(j)
+                    pila += vec
+                grupos.append(held[g])
+        for g in grupos:
+            g = g[fila[g] > 0] if len(g) else g
+            v = fila[g].sum()
+            if v > tope + 1e-6:
+                fila[g] *= tope / v
+                fila[-1] += v - tope
         W[t] = fila
     return W
 
@@ -2453,7 +2503,7 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
         ok, pos = veredicto(por_tramo, sn, ss)
         nt_, sp_ = np.concatenate(netos), np.concatenate(spys)
         extra = (np.concatenate(giros).mean() * 252, np.concatenate(nacc).mean(), np.concatenate(en_spy).mean(),
-                 float(np.cov(nt_, sp_)[0, 1] / np.var(sp_, ddof=1)))
+                 float(np.cov(nt_, sp_)[0, 1] / np.var(sp_, ddof=1)), float((nt_ > sp_).mean()))
         return sn, ss, ok, pos, len(por_tramo), extra
 
     sectores = [SECTOR_DE.get(t) for t in tickers]
@@ -2631,6 +2681,20 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
                         Bp * EXPO[:, None] + filas["rebote 5d (solo)"] * ef)
             for tp in (0.40, 0.30):
                 filas[f"actual con tope {tp * 100:.0f}% por sector"] = tope_sector(actual, sectores, tp)
+            # ganarle más días a SPY: (1) lo que sobra del tope va a SPY; (2) rebotes que no repiten las
+            # acciones de las carteras; (3) tope por tema (acciones que se mueven juntas), no por sector
+            filas["actual tope 40% sector, sobrante a SPY"] = tope_sector(actual, sectores, 0.40, a_spy=True)
+            if 5 in PRED_RED:
+                p5n = np.nan_to_num(PRED_RED[5], nan=-9.0).copy()
+                en_cart = filas["red grande 21d"][:, :-1] > 1e-6
+                p5n[en_cart] = -9.0
+                llenar("_rn", lambda a, b: base_escalonada(p5n, a, b, 5, cada=5, partes=5))
+                act_nr = filas["red grande 21d"] * EXPO[:, None] + filas.pop("_rn") * ef
+                filas["actual, rebotes sin repetir carteras (+ tope 40% sector)"] = tope_sector(act_nr, sectores, 0.40)
+            else:
+                act_nr = actual
+            filas["actual con tope 40% por tema (sobrante a SPY)"] = tope_tema(actual, R, 0.40)
+            filas["las tres juntas"] = tope_tema(tope_sector(act_nr, sectores, 0.40, a_spy=True), R, 0.40)
         # red de mercado (sociología económica) en vez de la regla fija, y el promedio de las dos
         if EXPO_RED is not None and "red grande 21d" in filas:
             for txt, ex in (("red mercado", EXPO_RED), ("regla + red mercado", (EXPO + EXPO_RED) / 2)):
@@ -2655,16 +2719,16 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
     print("\n" + "=" * 78)
     print("RESULTADO GESTOR DIARIO (mismos días para todos; costo real de cada operación)")
     print("=" * 78)
-    print(f"  {'':<32}{'neto/año':>10}{'Sharpe':>8}{'MaxDD':>8}{'tramos+':>9}  {'rota/año':>9}{'acciones':>9}{'en SPY':>7}{'beta':>6}")
+    print(f"  {'':<32}{'neto/año':>10}{'Sharpe':>8}{'MaxDD':>8}{'tramos+':>9}  {'rota/año':>9}{'acciones':>9}{'en SPY':>7}{'beta':>6}{'gana días':>10}")
     res = {}
     filas_g = [("gestor red" + ("" if args.sin_filtro else " + filtro"), W)]
     if EXPO is not None:
         filas_g.append(("gestor + mercado", W * EXPO[:, None]))
     for nombre, Wx in filas_g + list(filas.items()):
-        sn, ss, okx, pos, nt, (giro, nacc, enspy, bta) = evaluar(Wx)
+        sn, ss, okx, pos, nt, (giro, nacc, enspy, bta, gd) = evaluar(Wx)
         res[nombre] = (sn, okx)
         print(f"  {nombre:<32}{sn['ann'] * 100:>9.1f}%{sn['sharpe']:>8.2f}{sn['dd'] * 100:>7.1f}%{pos:>5}/{nt:<3}"
-              f"  {giro * 100:>8.0f}%{nacc:>9.1f}{enspy * 100:>6.0f}%{bta:>6.2f}")
+              f"  {giro * 100:>8.0f}%{nacc:>9.1f}{enspy * 100:>6.0f}%{bta:>6.2f}{gd * 100:>9.0f}%")
     print(f"  {'SPY':<32}{ss['ann'] * 100:>9.1f}%{ss['sharpe']:>8.2f}")
     print(f"  (sector conocido para {con_sector} de {N} acciones; sin sector no se limita)")
     clave_base = f"esc. máx {args.max_sector}/sector + filtro"
