@@ -2244,6 +2244,49 @@ def escalonada_stop(S, R, t0, t1, k=10, cada=21, partes=3, stop=None, sectores=N
     return B
 
 
+def escalonada_poda(S, R, spyR, t0, t1, k=10, cada=21, partes=3, q=0.2):
+    """Como base_escalonada, pero PODA en cada caída del mercado: cuando SPY cae (día rojo y bajo su
+    máximo de 21 días), en cada cartera se venden las acciones que más bajaron desde que empezó la caída
+    (las peores 'q' de la cartera y solo si bajaron más que SPY). Una vez por caída (como mucho q·k por
+    cartera). Lo podado queda fuera hasta que esa cartera rote. Sin mirar el futuro: solo aperturas hasta t."""
+    T, N = S.shape
+    Rn = np.nan_to_num(R)
+    lvl = np.cumprod(1 + Rn, axis=0)
+    spy_lvl = np.cumprod(1 + np.nan_to_num(spyR))
+    B = np.zeros((T, N + 1), dtype=np.float32)
+    paso = cada // partes
+    actuales = [np.array(list(elegir(S[t0], k, None, None))) for _ in range(partes)]
+    vivas = [np.ones(len(actuales[0]), dtype=bool) for _ in range(partes)]
+    compra = [t0] * partes
+    podadas = [0] * partes
+    episodio = [-1] * partes
+    cupo = max(1, int(round(q * k)))
+    for t in range(t0, t1 + 1):
+        ini = max(0, t - 20) + int(np.argmax(spy_lvl[max(0, t - 20):t + 1]))   # inicio de la caída actual
+        en_caida = spyR[t] < 0 and spy_lvl[t] < spy_lvl[ini]
+        for j in range(partes):
+            if t > t0 and (t - t0 - j * paso) % cada == 0:
+                actuales[j] = np.array(list(elegir(S[t], k, None, None)))
+                vivas[j], compra[j] = np.ones(len(actuales[j]), dtype=bool), t
+                podadas[j], episodio[j] = 0, -1
+            elif en_caida and t >= compra[j] + 2 and len(actuales[j]):
+                if episodio[j] != ini:
+                    episodio[j], podadas[j] = ini, 0
+                desde = max(ini, compra[j] + 1)
+                if podadas[j] < cupo and t > desde:
+                    idx = actuales[j]
+                    caida = lvl[t, idx] / lvl[desde, idx] - 1
+                    spy_c = spy_lvl[t] / spy_lvl[desde] - 1
+                    cand = [i for i in np.argsort(caida) if vivas[j][i] and caida[i] < spy_c]
+                    for i in cand[:cupo - podadas[j]]:
+                        vivas[j][i] = False
+                        podadas[j] += 1
+            for i, viva in zip(actuales[j], vivas[j]):
+                if viva:
+                    B[t, i] += 1.0 / (k * partes)
+    return B
+
+
 TOPE = 0.15   # máximo por acción en el gestor; lo que sobra queda en SPY
 BANDA = 0.02  # no se toca una acción si el cambio es menor a esto (2% del portafolio)
 
@@ -2575,6 +2618,17 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
                     filas["causas: bajar mucho→mitad efectivo, fondo cerca→rebotes"] = np.where(
                         cerca_, filas["rebote 5d (solo)"], np.where(hondo_, actual * 0.5, actual))
             # tope por rubro sobre el total de la cuenta (carteras + rebotes juntos)
+            # poda en las caídas: vender las que más bajan en cada caída del mercado (→ rebotes o efectivo)
+            if 21 in PRED_RED:
+                ph_ = np.nan_to_num(PRED_RED[21], nan=-9.0)
+                for q in (0.2, 0.3):
+                    llenar("_p", lambda a, b, q=q: escalonada_poda(ph_, R, spyR, a, b, args.k, cada=21, q=q))
+                    Bp = filas.pop("_p")
+                    libre = 1 - EXPO[:, None] * Bp[:, :-1].sum(1, keepdims=True)
+                    filas[f"actual con poda {q * 100:.0f}% en caídas (→rebotes)"] = (
+                        Bp * EXPO[:, None] + filas["rebote 5d (solo)"] * libre)
+                    filas[f"actual con poda {q * 100:.0f}% en caídas (→efectivo)"] = (
+                        Bp * EXPO[:, None] + filas["rebote 5d (solo)"] * ef)
             for tp in (0.40, 0.30):
                 filas[f"actual con tope {tp * 100:.0f}% por sector"] = tope_sector(actual, sectores, tp)
         # red de mercado (sociología económica) en vez de la regla fija, y el promedio de las dos
