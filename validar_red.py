@@ -81,6 +81,8 @@ CONTEXTO = ["VIXY", "TLT", "IEF", "SHY", "UUP", "GLD", "USO",
             "XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLB", "XLU", "XLRE", "XLC"]
 CREDITO = ["HYG", "LQD"]     # bonos de empresas riesgosas y de empresas sólidas (solo para la salud del mercado)
 SPY_C = None                # [días] cierre de SPY (para medir caídas y rebotes)
+SPY_FECHAS = None           # fechas de SPY_C
+CAUSAS = False              # red de causas de caída (causas_caida.py): qué inició la caída → cuánto dura y baja
 REFUGIO = None              # red de refugios: aprende solo de los días en que cae SPY ("spy") o tecnología ("tec")
 SEEDS_REFUGIO = 2           # redes de refugio por tramo (aprenden con menos días: los de caída)
 XLK_FWD = None              # [días, horizontes] retorno futuro de tecnología (XLK), para la red de refugios
@@ -1108,8 +1110,9 @@ def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=Non
         for hi, hz in enumerate(HORIZONTES):
             XLK_FWD[: T - 1 - hz, hi] = xo[1 + hz:T] / xo[1:T - hz] - 1.0
 
-    global FILTRO, EXPO, SPY_C
+    global FILTRO, EXPO, SPY_C, SPY_FECHAS
     SPY_C = c[BENCH].values.astype(float)
+    SPY_FECHAS = c.index
     # tendencia por acción: no comprar las que van bajo su promedio de 200 días
     tendencia = (c[tickers] >= c[tickers].rolling(200, min_periods=120).mean()).values
     if CALIDAD is not None:
@@ -1705,6 +1708,9 @@ def crear_parser():
     ap.add_argument("--seeds-refugio", type=int, default=2, help="redes de refugio por tramo")
     ap.add_argument("--salud", action="store_true",
                     help="red de salud del mercado (amplitud, miedo, crédito) que decide cuánto invertir")
+    ap.add_argument("--causas", action="store_true",
+                    help="probar la red de causas de caída (todo el historial desde 1993, Yahoo)")
+    ap.add_argument("--semilla-causas", type=int, default=0)
     ap.add_argument("--alertas", action="store_true",
                     help="capa de alertas: señales de que una empresa se rompe (Munger invertido)")
     ap.add_argument("--grafo", action="store_true",
@@ -1759,6 +1765,9 @@ def preparar(args):
     global MACRO, FEED, GRAFO, MADURAR, ALERTAS, SALUD, REFUGIO, SEEDS_REFUGIO
     GRAFO = getattr(args, "grafo", False)
     ALERTAS = getattr(args, "alertas", False)
+    global CAUSAS, SEMILLA_CAUSAS
+    CAUSAS = getattr(args, "causas", False)
+    SEMILLA_CAUSAS = getattr(args, "semilla_causas", 0)
     SALUD = getattr(args, "salud", False)
     REFUGIO = getattr(args, "refugio", None)
     SEEDS_REFUGIO = getattr(args, "seeds_refugio", 2)
@@ -2547,6 +2556,24 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
                 filas["red duración: sigue bajando→SPY, fondo→actual"] = np.where(sigue, spy_w, actual)
                 filas["red duración: sigue bajando→mitad en efectivo"] = np.where(sigue, actual * 0.5, actual)
                 filas["red duración: fondo→todo a rebotes"] = np.where(fondo, filas["rebote 5d (solo)"], actual)
+                # red de causas: aprendió qué inició cada caída (todo el historial) → cuánto dura y cuánto baja
+                if CAUSAS:
+                    import causas_caida
+                    pc = causas_caida.predicciones(3, SEMILLA_CAUSAS)
+                    fe = pd.DatetimeIndex(SPY_FECHAS)
+                    fe = fe.tz_localize(None) if fe.tz is not None else fe
+                    pc.index = pd.DatetimeIndex(pc.index).tz_localize(None).normalize()
+                    pc = pc.reindex(fe.normalize(), method="ffill")
+                    en = (SPY_C / pd.Series(SPY_C).rolling(63, min_periods=1).max().values - 1 < 0)
+                    dfo = np.where(en, np.nan_to_num(pc["dias"].values, nan=99.0), 99.0)
+                    baja = np.where(en, np.nan_to_num(pc["falta"].values, nan=0.0), 0.0)
+                    # umbrales fijos (no se eligen mirando los resultados): fondo a 2 días o menos; falta bajar 3% o más
+                    cerca_ = (dfo <= 2.0)[:, None]
+                    hondo_ = (baja <= -0.03)[:, None]
+                    filas["causas: fondo cerca→todo a rebotes"] = np.where(cerca_, filas["rebote 5d (solo)"], actual)
+                    filas["causas: va a bajar mucho→mitad en efectivo"] = np.where(hondo_ & ~cerca_, actual * 0.5, actual)
+                    filas["causas: bajar mucho→mitad efectivo, fondo cerca→rebotes"] = np.where(
+                        cerca_, filas["rebote 5d (solo)"], np.where(hondo_, actual * 0.5, actual))
             # tope por rubro sobre el total de la cuenta (carteras + rebotes juntos)
             for tp in (0.40, 0.30):
                 filas[f"actual con tope {tp * 100:.0f}% por sector"] = tope_sector(actual, sectores, tp)

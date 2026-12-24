@@ -1,0 +1,59 @@
+name: Validar red de causas de caída (lógica inversa)
+
+# Aprende de todo el historial de SPY (desde 1993) qué inició cada caída y, con esa huella, cuánto va a durar
+# y cuánto va a bajar. Primero mide si aprende (rápido); después la prueba operando con los rebotes (4 redes).
+on:
+  workflow_dispatch:
+    inputs:
+      semillas:
+        description: "Redes a entrenar (4 = las de siempre; 4@10 = otras, para confirmar)"
+        default: "4"
+      semilla_causas:
+        description: "Semillas de la red de causas (0 o 1 para la segunda corrida)"
+        default: "0"
+
+jobs:
+  aprende:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install pandas numpy yfinance
+      - name: ¿Aprende qué inició la caída? (todo el historial)
+        run: python -u causas_caida.py --semillas 3 --base ${{ inputs.semilla_causas }} 2>&1 | tee aprende.txt; exit ${PIPESTATUS[0]}
+      - name: Mostrar resultado en el resumen
+        if: always()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat aprende.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+  opera:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install alpaca-py pandas numpy requests lxml yfinance
+      - name: Actual vs usar la red de causas en las caídas (10 años, SIP)
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+        run: python -u validar_red.py --seeds ${{ inputs.semillas }} --sin-noticias --feed sip --years 10 --alertas --causas --semilla-causas ${{ inputs.semilla_causas }} 2>&1 | tee resultados_causas.txt; exit ${PIPESTATUS[0]}
+      - name: Mostrar resultado en el resumen
+        if: always()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 300 resultados_causas.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
