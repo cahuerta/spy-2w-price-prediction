@@ -162,14 +162,14 @@ def objetivo_red(previo, expo_hoy, recalcular, guardadas, rebotes_calc, rebotes_
     return tope_por_sector(objetivo), carts, reb
 
 
-TOPE_SECTOR = 0.40   # ningún sector pasa del 40% de la cuenta (carteras + rebotes); validado 2 veces (dic 2026)
+TOPE_SECTOR = None   # sin tope por sector: el de 40% dio resultado mixto (perdió en la validación del 24-dic) y dejaba efectivo parado
 
 
 def tope_por_sector(objetivo, tope=TOPE_SECTOR):
     """Igual que vr.tope_sector en la validación: si un sector pasa del tope, se baja a ese tope y lo que
     sobra se reparte, en la misma proporción, entre las acciones que ya se tienen de los otros sectores
     (sin elegir acciones nuevas). Si no hay otras, queda en efectivo."""
-    if not objetivo:
+    if not objetivo or tope is None:
         return objetivo
     if not vr.SECTOR_DE:
         try:
