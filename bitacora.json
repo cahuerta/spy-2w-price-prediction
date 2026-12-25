@@ -495,6 +495,70 @@
    "expo": 0.5,
    "rota_hoy": [],
    "motivo": "rebotes: rota la parte 3"
+  },
+  "2026-12-25": {
+   "ordenes": [
+    {
+     "accion": "BE",
+     "lado": "venta",
+     "monto": 3898.72,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 4"
+    },
+    {
+     "accion": "HPE",
+     "lado": "venta",
+     "monto": 1743.86,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 4"
+    },
+    {
+     "accion": "MU",
+     "lado": "venta",
+     "monto": 1577.8,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 4"
+    },
+    {
+     "accion": "DELL",
+     "lado": "venta",
+     "monto": 875.64,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 4"
+    },
+    {
+     "accion": "WDC",
+     "lado": "compra",
+     "monto": 1644.91,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 4"
+    },
+    {
+     "accion": "MTSI",
+     "lado": "compra",
+     "monto": 1659.08,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 4"
+    },
+    {
+     "accion": "TER",
+     "lado": "compra",
+     "monto": 1705.75,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 4"
+    },
+    {
+     "accion": "VICR",
+     "lado": "compra",
+     "monto": 4147.3,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 4"
+    }
+   ],
+   "dia": 18,
+   "expo": 0.5,
+   "rota_hoy": [],
+   "motivo": "rebotes: rota la parte 4"
   }
  },
  "carteras": [
@@ -981,7 +1045,7 @@
    "precio": 133.38
   }
  },
- "carteras_desde": "2026-12-24",
+ "carteras_desde": "2026-12-25",
  "modelo": "2026-09-18",
  "rotaciones": {
   "0": 0,
@@ -1027,14 +1091,14 @@
   },
   {
    "p": 4,
-   "n": 13,
-   "datos": "2026-12-17",
+   "n": 18,
+   "datos": "2026-12-24",
    "acciones": [
-    "MU",
-    "HPE",
     "STX",
-    "DELL",
-    "BE"
+    "TER",
+    "MTSI",
+    "WDC",
+    "VICR"
    ]
   },
   {
