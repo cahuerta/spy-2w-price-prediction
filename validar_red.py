@@ -107,6 +107,7 @@ TICKERS_ACT, FECHAS_ACT = [], []   # acciones y días de esta corrida (para guar
 MADURAR = False             # la red madura tramo a tramo en vez de nacer de nuevo (--madurar)
 RED_PREVIA = {}
 GRAFO = False               # mapa de conexiones entre acciones dentro de la red (--grafo)
+SOBRE_SPY = False           # las redes aprenden a estar SIEMPRE sobre SPY: castigan los días bajo SPY (--sobre-spy)
 ALERTAS = False             # capa de alertas (Munger invertido: señales de que una empresa se rompe) (--alertas)
 PELIGRO = None              # [días, acciones] puntaje de peligro (0 = segura, 1 = la más peligrosa)
 FEED = "iex"                # fuente de precios de Alpaca: iex (gratis, ~8 años) o sip (todas las bolsas)
@@ -1313,7 +1314,12 @@ def perdida_portafolio(out, y):
     import torch
     w = torch.softmax(out, dim=1)                   # [días, acciones, horizontes]
     pe = (w * y).sum(dim=1)                         # exceso sobre SPY de cada día y horizonte
-    sharpe = pe.mean(dim=0) / (pe.std(dim=0) + 1e-4)
+    if SOBRE_SPY:
+        # siempre sobre SPY: solo castiga lo que queda POR DEBAJO de SPY (Sortino), no lo que gana de más
+        abajo = torch.relu(-pe).pow(2).mean(dim=0).sqrt()
+        sharpe = pe.mean(dim=0) / (abajo + 1e-4)
+    else:
+        sharpe = pe.mean(dim=0) / (pe.std(dim=0) + 1e-4)
     concentra = (w.pow(2).sum(dim=1) * w.shape[1]).mean()
     return -sharpe.mean() + 0.01 * concentra
 
@@ -1711,6 +1717,8 @@ def crear_parser():
     ap.add_argument("--causas", action="store_true",
                     help="probar la red de causas de caída (todo el historial desde 1993, Yahoo)")
     ap.add_argument("--semilla-causas", type=int, default=0)
+    ap.add_argument("--sobre-spy", action="store_true",
+                    help="las redes aprenden a estar siempre sobre SPY (castigan solo los días bajo SPY)")
     ap.add_argument("--alertas", action="store_true",
                     help="capa de alertas: señales de que una empresa se rompe (Munger invertido)")
     ap.add_argument("--grafo", action="store_true",
@@ -1765,6 +1773,8 @@ def preparar(args):
     global MACRO, FEED, GRAFO, MADURAR, ALERTAS, SALUD, REFUGIO, SEEDS_REFUGIO
     GRAFO = getattr(args, "grafo", False)
     ALERTAS = getattr(args, "alertas", False)
+    global SOBRE_SPY
+    SOBRE_SPY = getattr(args, "sobre_spy", False)
     global CAUSAS, SEMILLA_CAUSAS
     CAUSAS = getattr(args, "causas", False)
     SEMILLA_CAUSAS = getattr(args, "semilla_causas", 0)
@@ -2109,6 +2119,79 @@ def tope_tema(W, R, tope=0.40, corr=0.6, ventana=120, cada=5):
                 fila[-1] += v - tope
         W[t] = fila
     return W
+
+
+def sobre_spy(netos, spys, ventana=21):
+    """¿Estuvo sobre SPY sin importar el día en que se retire? (1) % de ventanas de 'ventana' días (empezando
+    cualquier día) en que la cuenta ganó más que SPY; (2) la peor caída de la cuenta MEDIDA CONTRA SPY
+    (cuánto llegó a quedar por debajo del mercado desde su mejor momento relativo)."""
+    gana, tot, peor = 0, 0, 0.0
+    for n, s_ in zip(netos, spys):
+        rel = np.cumprod(1 + n) / np.cumprod(1 + s_)
+        if len(rel) > ventana:
+            r = rel[ventana:] / rel[:-ventana]
+            gana += int((r > 1).sum()); tot += len(r)
+        peor = min(peor, float((rel / np.maximum.accumulate(rel) - 1).min()))
+    return (gana / tot if tot else float("nan")), peor
+
+
+def mezclador_sobre_spy(Wa, R, spyR, tr_list, extra, cada=63, semillas=3, castigo=3.0, costo_bps=5.0):
+    """Red que aprende CADA DÍA cuánto poner en lo actual y cuánto en SPY para estar siempre sobre SPY.
+    Ve solo lo que ya pasó (lo que lleva ganando o perdiendo contra SPY en 1, 5 y 21 días, su variabilidad,
+    el mercado y lo concentrada que está la cuenta). Se castiga cada día bajo SPY 'castigo' veces más de lo
+    que se premia un día sobre SPY. Se reentrena cada 'cada' días solo con días ya validados."""
+    import torch
+    import torch.nn as nn
+    T, N1 = Wa.shape
+    N = N1 - 1
+    Rn = np.nan_to_num(R)
+    ex = np.full(T, np.nan)
+    for t in range(T - 2):
+        ex[t] = (Wa[t, :N] * Rn[t + 2]).sum() + Wa[t, N] * spyR[t + 2] - spyR[t + 2]
+    valido = np.zeros(T, bool)
+    for a, b in tr_list:
+        valido[a:min(b, T - 3) + 1] = True
+    ex0 = np.where(valido, np.nan_to_num(ex), 0.0)
+    def lag(x, k):
+        return np.r_[np.zeros(k), x[:-k]]
+    e2 = lag(ex0, 2)                                   # lo último que ya se sabe el día t
+    s_ = pd.Series(e2)
+    sp2 = pd.Series(lag(np.nan_to_num(spyR), 2))
+    X = np.column_stack([e2 * 100, s_.rolling(5, min_periods=1).sum() * 20, s_.rolling(21, min_periods=1).sum() * 10,
+                         s_.rolling(21, min_periods=2).std().fillna(0) * 100, sp2.rolling(5, min_periods=1).sum() * 20,
+                         sp2.rolling(21, min_periods=2).std().fillna(0) * 100, (Wa[:, :N] ** 2).sum(1) * 10,
+                         Wa[:, N]] + list(extra))
+    X = np.nan_to_num(X)
+    alfa = np.ones(T)
+    dias = np.where(valido)[0]
+    if len(dias) < 300:
+        return alfa
+    for i0 in range(252, len(dias), cada):
+        t0 = dias[i0]
+        tr = dias[:max(0, i0 - 2)]
+        pr = dias[i0:i0 + cada]
+        mu, sd = X[tr].mean(0), X[tr].std(0) + 1e-9
+        xb = torch.tensor((X[tr] - mu) / sd, dtype=torch.float32)
+        eb = torch.tensor(ex0[tr], dtype=torch.float32)
+        xv = torch.tensor((X[pr] - mu) / sd, dtype=torch.float32)
+        acum = 0.0
+        for k in range(semillas):
+            torch.manual_seed(500 + k + t0)
+            net = nn.Sequential(nn.Linear(X.shape[1], 16), nn.Tanh(), nn.Linear(16, 1))
+            with torch.no_grad():
+                net[2].bias.fill_(2.0)                 # parte con casi todo en lo actual
+            opt = torch.optim.Adam(net.parameters(), lr=0.01, weight_decay=1e-3)
+            for _ in range(300):
+                a_ = torch.sigmoid(net(xb)).squeeze(1)
+                e = a_ * eb - costo_bps * 1e-4 * (a_[1:] - a_[:-1]).abs().mean()
+                loss = -(e.mean() - castigo * torch.relu(-e).mean()) * 100
+                opt.zero_grad(); loss.backward(); opt.step()
+            with torch.no_grad():
+                acum = acum + torch.sigmoid(net(xv)).squeeze(1).numpy()
+        alfa[pr] = acum / semillas
+    print(f"  mezclador sobre SPY: en promedio deja {np.mean(alfa[dias[252:]]):.0%} en lo actual "
+          f"(mín {np.min(alfa[dias[252:]]):.0%}, máx {np.max(alfa[dias[252:]]):.0%})")
+    return alfa
 
 
 def fases_caida(spy_c, entra=0.05, rebota=0.03):
@@ -2503,7 +2586,8 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
         ok, pos = veredicto(por_tramo, sn, ss)
         nt_, sp_ = np.concatenate(netos), np.concatenate(spys)
         extra = (np.concatenate(giros).mean() * 252, np.concatenate(nacc).mean(), np.concatenate(en_spy).mean(),
-                 float(np.cov(nt_, sp_)[0, 1] / np.var(sp_, ddof=1)), float((nt_ > sp_).mean()))
+                 float(np.cov(nt_, sp_)[0, 1] / np.var(sp_, ddof=1)), float((nt_ > sp_).mean()),
+                 *sobre_spy(netos, spys))
         return sn, ss, ok, pos, len(por_tramo), extra
 
     sectores = [SECTOR_DE.get(t) for t in tickers]
@@ -2695,6 +2779,18 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
                 act_nr = actual
             filas["actual con tope 40% por tema (sobrante a SPY)"] = tope_tema(actual, R, 0.40)
             filas["las tres juntas"] = tope_tema(tope_sector(act_nr, sectores, 0.40, a_spy=True), R, 0.40)
+            # siempre sobre SPY: una red decide cada día cuánto en lo actual y cuánto en SPY
+            uno_spy = np.zeros_like(actual); uno_spy[:, -1] = 1.0
+            disp = np.zeros(T)
+            if 21 in PRED_RED:
+                p21 = np.nan_to_num(PRED_RED[21], nan=np.nan)
+                with np.errstate(all="ignore"):
+                    srt = -np.sort(-np.nan_to_num(p21, nan=-9.0), axis=1)
+                    disp = np.nan_to_num(srt[:, :10].mean(1) - np.nanmedian(p21, axis=1))
+            for cast in (3.0, 10.0):
+                alfa = mezclador_sobre_spy(actual, R, spyR, tr_list, [EXPO, disp], castigo=cast)
+                filas[f"mezcla red sobre SPY (castigo {cast:g}x)"] = alfa[:, None] * actual + (1 - alfa[:, None]) * uno_spy
+            filas["referencia: mitad actual / mitad SPY fija"] = 0.5 * actual + 0.5 * uno_spy
         # red de mercado (sociología económica) en vez de la regla fija, y el promedio de las dos
         if EXPO_RED is not None and "red grande 21d" in filas:
             for txt, ex in (("red mercado", EXPO_RED), ("regla + red mercado", (EXPO + EXPO_RED) / 2)):
@@ -2719,16 +2815,16 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
     print("\n" + "=" * 78)
     print("RESULTADO GESTOR DIARIO (mismos días para todos; costo real de cada operación)")
     print("=" * 78)
-    print(f"  {'':<32}{'neto/año':>10}{'Sharpe':>8}{'MaxDD':>8}{'tramos+':>9}  {'rota/año':>9}{'acciones':>9}{'en SPY':>7}{'beta':>6}{'gana días':>10}")
+    print(f"  {'':<32}{'neto/año':>10}{'Sharpe':>8}{'MaxDD':>8}{'tramos+':>9}  {'rota/año':>9}{'acciones':>9}{'en SPY':>7}{'beta':>6}{'gana días':>10}{'gana 21d':>9}{'peor vs SPY':>12}")
     res = {}
     filas_g = [("gestor red" + ("" if args.sin_filtro else " + filtro"), W)]
     if EXPO is not None:
         filas_g.append(("gestor + mercado", W * EXPO[:, None]))
     for nombre, Wx in filas_g + list(filas.items()):
-        sn, ss, okx, pos, nt, (giro, nacc, enspy, bta, gd) = evaluar(Wx)
+        sn, ss, okx, pos, nt, (giro, nacc, enspy, bta, gd, g21, pvs) = evaluar(Wx)
         res[nombre] = (sn, okx)
         print(f"  {nombre:<32}{sn['ann'] * 100:>9.1f}%{sn['sharpe']:>8.2f}{sn['dd'] * 100:>7.1f}%{pos:>5}/{nt:<3}"
-              f"  {giro * 100:>8.0f}%{nacc:>9.1f}{enspy * 100:>6.0f}%{bta:>6.2f}{gd * 100:>9.0f}%")
+              f"  {giro * 100:>8.0f}%{nacc:>9.1f}{enspy * 100:>6.0f}%{bta:>6.2f}{gd * 100:>9.0f}%{g21 * 100:>8.0f}%{pvs * 100:>11.1f}%")
     print(f"  {'SPY':<32}{ss['ann'] * 100:>9.1f}%{ss['sharpe']:>8.2f}")
     print(f"  (sector conocido para {con_sector} de {N} acciones; sin sector no se limita)")
     clave_base = f"esc. máx {args.max_sector}/sector + filtro"
