@@ -2194,6 +2194,27 @@ def mezclador_sobre_spy(Wa, R, spyR, tr_list, extra, cada=63, semillas=3, castig
     return alfa
 
 
+def revision_diaria(S, t0, t1, k=10, banda=10):
+    """Cada día la red revisa lo que se tiene contra lo que elegiría hoy: se mantiene cada acción mientras
+    siga entre sus 'banda' mejores; las que deja de elegir se venden y entran las mejores que no se tienen.
+    Sin calendario de rotación: cambia solo lo que la red decide cambiar."""
+    T, N = S.shape
+    B = np.zeros((T, N + 1), dtype=np.float32)
+    tengo = list(elegir(S[t0], k, None, None))
+    for t in range(t0, t1 + 1):
+        if t > t0:
+            top_b = set(elegir(S[t], banda, None, None))
+            tengo = [i for i in tengo if i in top_b]
+            for i in elegir(S[t], k + len(tengo) + 5, None, None):
+                if len(tengo) >= k:
+                    break
+                if i not in tengo:
+                    tengo.append(i)
+        for i in tengo:
+            B[t, i] = 1.0 / k
+    return B
+
+
 def fases_caida(spy_c, entra=0.05, rebota=0.03):
     """Fase de cada día, con lo que se sabe ese día: 1 = en caída (SPY bajó 'entra' desde su máximo de
     3 meses), 2 = rebotando (ya subió 'rebota' desde el mínimo de la caída; dura hasta volver al máximo
@@ -2791,6 +2812,13 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
                 alfa = mezclador_sobre_spy(actual, R, spyR, tr_list, [EXPO, disp], castigo=cast)
                 filas[f"mezcla red sobre SPY (castigo {cast:g}x)"] = alfa[:, None] * actual + (1 - alfa[:, None]) * uno_spy
             filas["referencia: mitad actual / mitad SPY fija"] = 0.5 * actual + 0.5 * uno_spy
+            # revisión diaria: la red cambia solo las acciones que deja de elegir (sin rotar por calendario)
+            if 21 in PRED_RED:
+                p21d = np.nan_to_num(PRED_RED[21], nan=-9.0)
+                for bd in (10, 15):
+                    llenar("_d", lambda a, b, bd=bd: revision_diaria(p21d, a, b, args.k, bd))
+                    filas[f"revisión diaria (cambia si sale de sus {bd})"] = (
+                        filas.pop("_d") * EXPO[:, None] + filas["rebote 5d (solo)"] * ef)
         # red de mercado (sociología económica) en vez de la regla fija, y el promedio de las dos
         if EXPO_RED is not None and "red grande 21d" in filas:
             for txt, ex in (("red mercado", EXPO_RED), ("regla + red mercado", (EXPO + EXPO_RED) / 2)):
