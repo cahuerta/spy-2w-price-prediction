@@ -561,10 +561,117 @@
    "motivo": "rebotes: rota la parte 4"
   },
   "2026-12-28": {
-   "ordenes": [],
+   "ordenes": [
+    {
+     "accion": "VICR",
+     "lado": "venta",
+     "monto": 13805.89,
+     "tipo": "ajustar",
+     "motivo": "invertir efectivo libre (15% de la cuenta)"
+    },
+    {
+     "accion": "BE",
+     "lado": "venta",
+     "monto": 3971.17,
+     "tipo": "ajustar",
+     "motivo": "invertir efectivo libre (15% de la cuenta)"
+    },
+    {
+     "accion": "VRT",
+     "lado": "venta",
+     "monto": 2098.01,
+     "tipo": "ajustar",
+     "motivo": "invertir efectivo libre (15% de la cuenta)"
+    },
+    {
+     "accion": "MKSI",
+     "lado": "compra",
+     "monto": 77.45,
+     "tipo": "ajustar",
+     "motivo": "invertir efectivo libre (15% de la cuenta)"
+    },
+    {
+     "accion": "TTMI",
+     "lado": "compra",
+     "monto": 84.13,
+     "tipo": "ajustar",
+     "motivo": "invertir efectivo libre (15% de la cuenta)"
+    },
+    {
+     "accion": "COHR",
+     "lado": "compra",
+     "monto": 138.12,
+     "tipo": "ajustar",
+     "motivo": "invertir efectivo libre (15% de la cuenta)"
+    },
+    {
+     "accion": "KLIC",
+     "lado": "compra",
+     "monto": 1459.91,
+     "tipo": "ajustar",
+     "motivo": "invertir efectivo libre (15% de la cuenta)"
+    },
+    {
+     "accion": "P",
+     "lado": "compra",
+     "monto": 1499.88,
+     "tipo": "ajustar",
+     "motivo": "invertir efectivo libre (15% de la cuenta)"
+    },
+    {
+     "accion": "DELL",
+     "lado": "compra",
+     "monto": 1540.06,
+     "tipo": "ajustar",
+     "motivo": "invertir efectivo libre (15% de la cuenta)"
+    },
+    {
+     "accion": "HPE",
+     "lado": "compra",
+     "monto": 2275.46,
+     "tipo": "ajustar",
+     "motivo": "invertir efectivo libre (15% de la cuenta)"
+    },
+    {
+     "accion": "MU",
+     "lado": "compra",
+     "monto": 3222.34,
+     "tipo": "ajustar",
+     "motivo": "invertir efectivo libre (15% de la cuenta)"
+    },
+    {
+     "accion": "MTSI",
+     "lado": "compra",
+     "monto": 3592.23,
+     "tipo": "ajustar",
+     "motivo": "invertir efectivo libre (15% de la cuenta)"
+    },
+    {
+     "accion": "WDC",
+     "lado": "compra",
+     "monto": 5873.46,
+     "tipo": "ajustar",
+     "motivo": "invertir efectivo libre (15% de la cuenta)"
+    },
+    {
+     "accion": "TER",
+     "lado": "compra",
+     "monto": 6402.54,
+     "tipo": "ajustar",
+     "motivo": "invertir efectivo libre (15% de la cuenta)"
+    },
+    {
+     "accion": "STX",
+     "lado": "compra",
+     "monto": 6633.65,
+     "tipo": "ajustar",
+     "motivo": "invertir efectivo libre (15% de la cuenta)"
+    }
+   ],
    "dia": 18,
    "expo": 0.5,
-   "rota_hoy": []
+   "rota_hoy": [],
+   "motivo": "invertir efectivo libre (15% de la cuenta)"
   }
  },
  "carteras": [
@@ -1115,7 +1222,7 @@
    "precio": 359.59
   }
  },
- "carteras_desde": "2026-12-25",
+ "carteras_desde": "2026-12-28",
  "modelo": "2026-09-18",
  "rotaciones": {
   "0": 0,
