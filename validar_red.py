@@ -1855,7 +1855,7 @@ def entrenar_produccion(args, F, Y, tickers, fechas, salida="modelo_red.pt"):
         estados.append({k: v.clone() for k, v in net.state_dict().items()})
         print(f"  semilla {s_}: mejor época {ep}, pérdida val {vl:.4f}, {time.time() - t0:.0f}s", flush=True)
     torch.save({"estados": estados, "mu": mu, "sd": sd, "nf": F.shape[2], "H": H,
-                "horizontes": list(HORIZONTES), "n_precio": NF_PRECIO, "grupos": GRUPOS, "grafo": GRAFO, "alertas": ALERTAS,
+                "horizontes": list(HORIZONTES), "n_precio": NF_PRECIO, "grupos": GRUPOS, "grafo": GRAFO, "alertas": ALERTAS, "sobre_spy": SOBRE_SPY,
                 "acciones": [tickers[i] for i in sel], "entrenado_hasta": str(fechas[t_fin].date()),
                 "creado": str(datetime.now(timezone.utc))}, salida)
     print(f"Modelo guardado en {salida} ({len(estados)} redes).")
@@ -2815,10 +2815,9 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
             # revisión diaria: la red cambia solo las acciones que deja de elegir (sin rotar por calendario)
             if 21 in PRED_RED:
                 p21d = np.nan_to_num(PRED_RED[21], nan=-9.0)
-                for bd in (10, 15):
-                    llenar("_d", lambda a, b, bd=bd: revision_diaria(p21d, a, b, args.k, bd))
-                    filas[f"revisión diaria (cambia si sale de sus {bd})"] = (
-                        filas.pop("_d") * EXPO[:, None] + filas["rebote 5d (solo)"] * ef)
+                llenar("_d", lambda a, b: revision_diaria(p21d, a, b, args.k, args.k))
+                filas["revisión diaria (cambia solo lo que la red deja de elegir)"] = (
+                    filas.pop("_d") * EXPO[:, None] + filas["rebote 5d (solo)"] * ef)
         # red de mercado (sociología económica) en vez de la regla fija, y el promedio de las dos
         if EXPO_RED is not None and "red grande 21d" in filas:
             for txt, ex in (("red mercado", EXPO_RED), ("regla + red mercado", (EXPO + EXPO_RED) / 2)):

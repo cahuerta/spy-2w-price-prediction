@@ -33,6 +33,7 @@ EFECTIVO = 0.01        # parte que se deja sin invertir
 PARTES = 3             # carteras escalonadas
 MAX_SECTOR = 3         # máximo de acciones del mismo sector en cada cartera
 MIN_ORDEN = 25.0       # no se mandan órdenes menores a esto (USD)
+EFECTIVO_MAX = 0.03    # si el efectivo libre pasa del 3% de la cuenta, se invierte ese día aunque no toque rotar
 
 
 def ranking_hoy():
@@ -253,6 +254,12 @@ def correr():
         if reb_toca and not args.forzar:
             motivo = (motivo + " + " if motivo else "") + (
                 f"rebotes: rota la parte {', '.join(str(j + 1) for j in sorted(reb_toca))}")
+        # efectivo parado (p. ej. lo dejó el tope por sector o compras chicas que no se hicieron): se invierte
+        # en las mismas acciones que ya corresponde tener, sin cambiar ninguna
+        sobra = float(cuenta.cash) / equity - EFECTIVO if equity else 0.0
+        invertir_libre = posiciones and sobra > EFECTIVO_MAX
+        if invertir_libre:
+            motivo = (motivo + " + " if motivo else "") + f"invertir efectivo libre ({sobra * 100:.0f}% de la cuenta)"
         REG.update(estrategia="red", dia=n_hoy, expo=expo_hoy, spy=spy, rota_hoy=[j + 1 for j in rotan],
                    abierto=abierto, ult={str(j): ult[j] for j in range(PARTES)},
                    proxima={j + 1: ((-(n_hoy - 7 * j)) % CADA) or CADA for j in range(PARTES)})
@@ -305,7 +312,8 @@ def correr():
             print(f"  {a_:<6} {w * 100:4.1f}%  ahora {posiciones.get(a_, 0.0) / equity * 100:4.1f}%")
         toca = True
         return ejecutar_ordenes(args, cli, equity, posiciones, objetivo, pendientes, abierto,
-                                MarketOrderRequest, OrderSide, TimeInForce)
+                                MarketOrderRequest, OrderSide, TimeInForce,
+                                efectivo=float(cuenta.cash) if invertir_libre else None)
 
     tabla, ultima, spy, serie = ranking_hoy()
     carts = carteras(serie)
@@ -363,17 +371,31 @@ def correr():
 
 
 def ejecutar_ordenes(args, cli, equity, posiciones, objetivo, pendientes, abierto,
-                     MarketOrderRequest, OrderSide, TimeInForce):
+                     MarketOrderRequest, OrderSide, TimeInForce, efectivo=None):
+    """'efectivo' (si viene): hay efectivo parado; se completan TODAS las compras que faltan (sin el
+    margen del 1%), repartiendo solo el efectivo que hay, para no endeudarse."""
     invertible = equity * (1 - EFECTIVO)
     ordenes = []
     for sym, mv in posiciones.items():
         if sym not in objetivo:
             ordenes.append((sym, -mv, "cerrar"))
+    compras_chicas = []
     for sym, w in objetivo.items():
         dif = invertible * w - posiciones.get(sym, 0.0)
         # solo se corrigen diferencias que valgan la pena (>1% de la cuenta) o acciones nuevas
         if abs(dif) >= max(MIN_ORDEN, 0.01 * equity) or (sym not in posiciones and dif >= MIN_ORDEN):
             ordenes.append((sym, dif, "ajustar"))
+        elif efectivo is not None and dif >= MIN_ORDEN:
+            compras_chicas.append((sym, dif, "ajustar"))
+    if efectivo is not None:
+        ordenes += compras_chicas
+        ventas = sum(-m for _, m, _ in ordenes if m < 0)
+        compras = sum(m for _, m, _ in ordenes if m > 0)
+        disponible = efectivo + ventas - EFECTIVO * equity
+        if compras > disponible > 0:
+            f = disponible / compras
+            ordenes = [(sym, m * f if m > 0 else m, t) for sym, m, t in ordenes]
+            ordenes = [o for o in ordenes if o[1] < 0 or o[1] >= MIN_ORDEN]
     ordenes.sort(key=lambda o: o[1])                   # primero ventas, después compras
 
     print("\nÓrdenes:")
