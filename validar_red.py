@@ -85,6 +85,8 @@ SPY_FECHAS = None           # fechas de SPY_C
 CAUSAS = False              # red de causas de caída (causas_caida.py): qué inició la caída → cuánto dura y baja
 REFUGIO = None              # red de refugios: aprende solo de los días en que cae SPY ("spy") o tecnología ("tec")
 SEEDS_REFUGIO = 2           # redes de refugio por tramo (aprenden con menos días: los de caída)
+RED_DECIDE = False          # una sola red decide todo cada día: qué acciones, cuánto en cada una y cuánto en SPY;
+                            # sin filtros ni números fijos; su nota: ganarle a SPY cada día, con comisiones (--red-decide)
 REBOTE_REAL = False         # rebotes con listado propio: empresas de calidad bajo su promedio de 200 días (--rebote-real)
 TENDENCIA = None            # [días, acciones] precio sobre su promedio de 200 días
 XLK_FWD = None              # [días, horizontes] retorno futuro de tecnología (XLK), para la red de refugios
@@ -1328,6 +1330,35 @@ def perdida_portafolio(out, y):
     return -sharpe.mean() + 0.01 * concentra
 
 
+def perdida_decide(out, y, costo_bps=5.0):
+    """Nota de la red que decide todo: cada día arma su cuenta con sus propios pesos (softmax de sus notas
+    de 1 día) entre TODAS las acciones y SPY (SPY es la opción 0: si ninguna acción le convence, se queda
+    en el mercado). Se mide cuánto le ganó a SPY ESE día, descontando la comisión de lo que cambió respecto
+    del día anterior, y se castiga solo lo que queda bajo SPY (Sortino). Los días del lote son seguidos."""
+    import torch
+    o = out[:, :, 0]
+    yy = torch.nan_to_num(y[:, :, 0])
+    cero = torch.zeros(o.shape[0], 1, dtype=o.dtype)
+    w = torch.softmax(torch.cat([o, cero], dim=1), dim=1)
+    pe = (w[:, :-1] * yy).sum(dim=1)                 # SPY contra SPY = 0
+    giro = torch.cat([torch.zeros(1, dtype=o.dtype), (w[1:] - w[:-1]).abs().sum(dim=1)])
+    pe = pe - costo_bps * 1e-4 * giro
+    abajo = torch.relu(-pe).pow(2).mean().sqrt()
+    return -pe.mean() / (abajo + 1e-4)
+
+
+def cuenta_red_decide(S1):
+    """La cuenta que arma la red que decide todo, cada día: sus pesos entre las acciones y SPY."""
+    T, N = S1.shape
+    W = np.zeros((T, N + 1), dtype=np.float32)
+    for t in range(T):
+        x = np.nan_to_num(S1[t], nan=-1e3)
+        z = np.r_[x, 0.0]
+        z = np.exp(z - z.max())
+        W[t] = z / z.sum()
+    return W
+
+
 def entrenar_bloque(Fn, Ys, dias_tr, dias_va, seed, epochs, batch_dias=8, paciencia=8, frac=1.0,
                     objetivo="ranking", inicial=None):
     import torch
@@ -1345,11 +1376,17 @@ def entrenar_bloque(Fn, Ys, dias_tr, dias_va, seed, epochs, batch_dias=8, pacien
     if objetivo in ("portafolio", "alfa"):
         lossf = perdida_portafolio
         batch_dias, frac = 24, 1.0                  # hacen falta varios días para medir variabilidad
+    if RED_DECIDE:
+        lossf = perdida_decide
+        batch_dias, frac = 24, 1.0
     mejor, estado, malas, ep_mejor = np.inf, None, 0, 0
 
     for ep in range(epochs):
         net.train()
         perm = rng.permutation(len(dias_tr))[:max(batch_dias, int(len(dias_tr) * frac))]
+        if RED_DECIDE:                              # lotes de días seguidos (para medir lo que cambia cada día)
+            inicios = rng.permutation(max(1, len(dias_tr) - batch_dias))
+            perm = np.concatenate([np.arange(i0, min(i0 + batch_dias, len(dias_tr))) for i0 in inicios[:len(dias_tr) // batch_dias]])
         for i in range(0, len(perm), batch_dias):
             d = dias_tr[perm[i:i + batch_dias]]
             opt.zero_grad()
@@ -1359,7 +1396,7 @@ def entrenar_bloque(Fn, Ys, dias_tr, dias_va, seed, epochs, batch_dias=8, pacien
         net.eval()
         tot = 0.0
         with torch.no_grad():
-            paso = len(dias_va) if objetivo in ("portafolio", "alfa") else 16
+            paso = len(dias_va) if (objetivo in ("portafolio", "alfa") or RED_DECIDE) else 16
             for i in range(0, len(dias_va), paso):
                 d = dias_va[i:i + paso]
                 tot += lossf(net(lote_bloque(Fn, d)), torch.from_numpy(Ys[d])).item() * len(d)
@@ -1551,7 +1588,7 @@ def correr_walk_forward(F, Y, tr_list, gap, seeds, epochs, modelo="fila", frac=1
                     CARRIL_P.setdefault("ref", np.full((T, N, H), -1e3))[a:b + 1, sel] = acum_r / SEEDS_REFUGIO
                 return bloque_p
 
-            pred[a:b + 1] = entrenar_sel(np.where(FILTRO[t_fin])[0], "una red, todas")
+            pred[a:b + 1] = entrenar_sel(np.arange(N) if RED_DECIDE else np.where(FILTRO[t_fin])[0], "una red, todas")
             if REBOTE_REAL and CALIDAD is not None and 5 in HORIZONTES:
                 # rebote real: aprende de las empresas de calidad SIN el filtro de tendencia (incluye las
                 # que cayeron); al elegir, solo se miran las que están bajo su promedio de 200 días
@@ -1743,6 +1780,8 @@ def crear_parser():
     ap.add_argument("--semilla-causas", type=int, default=0)
     ap.add_argument("--sobre-spy", action="store_true",
                     help="las redes aprenden a estar siempre sobre SPY (castigan solo los días bajo SPY)")
+    ap.add_argument("--red-decide", action="store_true",
+                    help="una sola red decide todo cada día (acciones, pesos y cuánto en SPY), sin filtros ni reglas")
     ap.add_argument("--rebote-real", action="store_true",
                     help="rebotes con listado propio: empresas de calidad que cayeron bajo su promedio de 200 días")
     ap.add_argument("--alertas", action="store_true",
@@ -1807,8 +1846,9 @@ def preparar(args):
     SALUD = getattr(args, "salud", False)
     REFUGIO = getattr(args, "refugio", None)
     SEEDS_REFUGIO = getattr(args, "seeds_refugio", 2)
-    global REBOTE_REAL
+    global REBOTE_REAL, RED_DECIDE
     REBOTE_REAL = getattr(args, "rebote_real", False)
+    RED_DECIDE = getattr(args, "red_decide", False)
     MADURAR = getattr(args, "madurar", False)
     MACRO = getattr(args, "macro", "no")
     FEED = getattr(args, "feed", "iex")
@@ -2921,6 +2961,17 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
                 llenar("_d", lambda a, b: revision_diaria(p21d, a, b, args.k, args.k))
                 filas["revisión diaria (cambia solo lo que la red deja de elegir)"] = (
                     filas.pop("_d") * EXPO[:, None] + filas["rebote 5d (solo)"] * ef)
+            # la red decide todo, cada día (sin filtros ni reglas): qué acciones, cuánto en cada una y en SPY
+            if RED_DECIDE and 1 in PRED_RED:
+                Wd = np.zeros((T, N + 1))
+                for a_, b_ in tr_list:
+                    Wd[a_:b_ + 1] = cuenta_red_decide(PRED_RED[1][a_:b_ + 1])
+                dvd = np.concatenate([np.arange(a_, b_ + 1) for a_, b_ in tr_list])
+                n_ef = 1 / np.maximum((Wd[dvd, :-1] ** 2).sum(1), 1e-9)
+                print(f"\nLA RED DECIDE TODO: en promedio {Wd[dvd, -1].mean():.0%} en SPY (mín {Wd[dvd, -1].min():.0%}, "
+                      f"máx {Wd[dvd, -1].max():.0%}); reparte en {n_ef.mean():.0f} acciones; "
+                      f"cambia {np.abs(np.diff(Wd[dvd], axis=0)).sum(1).mean() / 2:.0%} de la cuenta por día")
+                filas["LA RED DECIDE TODO (diario, sin reglas)"] = Wd
             # la red decide cuántas acciones (sus propios pesos, sin número fijo) + medición de sus notas
             dv = np.concatenate([np.arange(a_, b_ + 1) for a_, b_ in tr_list])
             if 21 in PRED_RED:
