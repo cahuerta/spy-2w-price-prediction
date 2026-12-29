@@ -672,6 +672,84 @@
    "expo": 0.5,
    "rota_hoy": [],
    "motivo": "invertir efectivo libre (15% de la cuenta)"
+  },
+  "2026-12-29": {
+   "ordenes": [
+    {
+     "accion": "STX",
+     "lado": "venta",
+     "monto": 1796.92,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 5"
+    },
+    {
+     "accion": "WDC",
+     "lado": "venta",
+     "monto": 1773.57,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 5"
+    },
+    {
+     "accion": "MU",
+     "lado": "venta",
+     "monto": 1705.64,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 5"
+    },
+    {
+     "accion": "TER",
+     "lado": "venta",
+     "monto": 1608.24,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 5"
+    },
+    {
+     "accion": "VICR",
+     "lado": "venta",
+     "monto": 1511.36,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 5"
+    },
+    {
+     "accion": "COHR",
+     "lado": "compra",
+     "monto": 1660.81,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 5"
+    },
+    {
+     "accion": "LSCC",
+     "lado": "compra",
+     "monto": 1681.11,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 5"
+    },
+    {
+     "accion": "MXL",
+     "lado": "compra",
+     "monto": 1681.11,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 5"
+    },
+    {
+     "accion": "LITE",
+     "lado": "compra",
+     "monto": 1681.11,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 5"
+    },
+    {
+     "accion": "TTMI",
+     "lado": "compra",
+     "monto": 1685.26,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 5"
+    }
+   ],
+   "dia": 19,
+   "expo": 0.5,
+   "rota_hoy": [],
+   "motivo": "rebotes: rota la parte 5"
   }
  },
  "carteras": [
@@ -1220,10 +1298,210 @@
    "lado": "venta",
    "cant": 2.435078839,
    "precio": 359.59
+  },
+  "e358b775-c469-4bf5-aa5b-411e4b2adc6d": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 14:33:39.074701+00:00",
+   "accion": "TER",
+   "lado": "compra",
+   "cant": 28.421698489,
+   "precio": 225.269085
+  },
+  "1e991ad1-62c3-410b-9074-5d4c0fef4b62": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 14:30:51.938147+00:00",
+   "accion": "WDC",
+   "lado": "compra",
+   "cant": 16.315138888,
+   "precio": 360.0
+  },
+  "2dd69fb9-a74c-4557-be0b-741c063771fc": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 14:30:49.795710+00:00",
+   "accion": "P",
+   "lado": "compra",
+   "cant": 10.667638691,
+   "precio": 140.6
+  },
+  "389370ef-c4f7-40fe-9e42-5b87b937bf2b": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 14:31:54.468083+00:00",
+   "accion": "HPE",
+   "lado": "compra",
+   "cant": 45.192651439,
+   "precio": 50.35
+  },
+  "42d55171-26a0-4a6c-aae0-42203fe8b663": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 14:31:22.628374+00:00",
+   "accion": "VICR",
+   "lado": "venta",
+   "cant": 108.281411764,
+   "precio": 127.5
+  },
+  "446055eb-bdc8-459c-a694-744d133dde63": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 14:30:18.615102+00:00",
+   "accion": "KLIC",
+   "lado": "compra",
+   "cant": 25.424939045,
+   "precio": 57.42
+  },
+  "6661100b-25fc-4b26-a568-2fd19a6d018f": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 14:32:57.747854+00:00",
+   "accion": "MU",
+   "lado": "compra",
+   "cant": 4.335271994,
+   "precio": 743.282084
+  },
+  "6763285b-5ec9-4593-a7f6-c71bbefea5e0": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 14:30:16.311820+00:00",
+   "accion": "DELL",
+   "lado": "compra",
+   "cant": 4.275660068,
+   "precio": 360.19
+  },
+  "91233168-e5a9-4e9a-989c-5ab73eb64786": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 14:30:50.068100+00:00",
+   "accion": "BE",
+   "lado": "venta",
+   "cant": 18.60028103,
+   "precio": 213.5
+  },
+  "a006dfdf-340f-49c5-8c7f-e8aaf2c4371b": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 14:33:04.693625+00:00",
+   "accion": "STX",
+   "lado": "compra",
+   "cant": 10.893065573,
+   "precio": 608.978249
+  },
+  "b659fe62-5f57-4f3c-bea6-25975dc79ac7": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 14:30:52.485094+00:00",
+   "accion": "MTSI",
+   "lado": "compra",
+   "cant": 15.035241921,
+   "precio": 238.92
+  },
+  "ba14c902-6353-485b-b414-63a05efa505d": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 14:32:08.784600+00:00",
+   "accion": "VRT",
+   "lado": "venta",
+   "cant": 11.25295001,
+   "precio": 186.44
+  },
+  "65a03f11-b73e-455d-9b8d-58f6019078bc": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 14:30:01.048266+00:00",
+   "accion": "MKSI",
+   "lado": "compra",
+   "cant": 0.409713771,
+   "precio": 189.01
+  },
+  "962f6b5f-0d6e-43aa-881e-81dbad9cde80": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 14:35:25.670145+00:00",
+   "accion": "TTMI",
+   "lado": "compra",
+   "cant": 1.234154929,
+   "precio": 68.16
+  },
+  "989f4a7c-5bf0-4c03-a1ed-daf2929222ee": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 14:30:00.899825+00:00",
+   "accion": "COHR",
+   "lado": "compra",
+   "cant": 0.549363564,
+   "precio": 251.4
+  },
+  "2d1c90d7-6037-4a5c-b89d-32ccca253236": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 15:03:07.623028+00:00",
+   "accion": "STX",
+   "lado": "venta",
+   "cant": 2.957633116,
+   "precio": 607.55
+  },
+  "37dd8d17-e426-43ef-9eb5-b4e1454285c2": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 15:03:07.658445+00:00",
+   "accion": "WDC",
+   "lado": "venta",
+   "cant": 4.95214162,
+   "precio": 358.14
+  },
+  "979a7c2d-bb81-48f3-9653-fe75ce22ff51": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 15:03:07.424674+00:00",
+   "accion": "MU",
+   "lado": "venta",
+   "cant": 2.33226221,
+   "precio": 731.32
+  },
+  "ce01a0e9-9855-4b02-ba34-c26c13f75910": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 15:03:07.600362+00:00",
+   "accion": "TER",
+   "lado": "venta",
+   "cant": 7.244605612,
+   "precio": 221.99
+  },
+  "7a3200b9-4347-4b3f-96e4-9642288b60a3": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 15:03:11.425540+00:00",
+   "accion": "VICR",
+   "lado": "venta",
+   "cant": 11.819425979,
+   "precio": 127.87
+  },
+  "13598312-b2ce-49fd-84e6-ea293d9a3552": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 15:03:08.117421+00:00",
+   "accion": "COHR",
+   "lado": "compra",
+   "cant": 6.534980719,
+   "precio": 254.14
+  },
+  "b325b34f-3e96-4a92-be62-59a0996fc396": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 15:03:10.707672+00:00",
+   "accion": "LSCC",
+   "lado": "compra",
+   "cant": 9.413708142,
+   "precio": 178.58
+  },
+  "270216e3-43e2-42d5-a8c7-74dd0c50e659": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 15:03:08.025715+00:00",
+   "accion": "MXL",
+   "lado": "compra",
+   "cant": 36.553598608,
+   "precio": 45.99
+  },
+  "d9b3902b-7daf-4c86-84ca-55965dce3168": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 15:03:07.835596+00:00",
+   "accion": "LITE",
+   "lado": "compra",
+   "cant": 2.667777513,
+   "precio": 630.15
+  },
+  "506ff51c-42f3-485a-ac0f-4f38e829de71": {
+   "f": "2026-12-29",
+   "t": "2026-12-29 15:03:12.100720+00:00",
+   "accion": "TTMI",
+   "lado": "compra",
+   "cant": 24.878210806,
+   "precio": 67.74
   }
  },
- "carteras_desde": "2026-12-28",
- "modelo": "2026-09-18",
+ "carteras_desde": "2026-12-29",
+ "modelo": "2026-09-23",
  "rotaciones": {
   "0": 0,
   "1": 7,
@@ -1280,14 +1558,14 @@
   },
   {
    "p": 5,
-   "n": 14,
-   "datos": "2026-12-18",
+   "n": 19,
+   "datos": "2026-12-28",
    "acciones": [
-    "VICR",
-    "MU",
-    "TER",
-    "WDC",
-    "STX"
+    "TTMI",
+    "COHR",
+    "LSCC",
+    "MXL",
+    "LITE"
    ]
   }
  ]
