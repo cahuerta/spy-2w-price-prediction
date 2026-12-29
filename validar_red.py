@@ -85,6 +85,8 @@ SPY_FECHAS = None           # fechas de SPY_C
 CAUSAS = False              # red de causas de caída (causas_caida.py): qué inició la caída → cuánto dura y baja
 REFUGIO = None              # red de refugios: aprende solo de los días en que cae SPY ("spy") o tecnología ("tec")
 SEEDS_REFUGIO = 2           # redes de refugio por tramo (aprenden con menos días: los de caída)
+REBOTE_REAL = False         # rebotes con listado propio: empresas de calidad bajo su promedio de 200 días (--rebote-real)
+TENDENCIA = None            # [días, acciones] precio sobre su promedio de 200 días
 XLK_FWD = None              # [días, horizontes] retorno futuro de tecnología (XLK), para la red de refugios
 SALUD = False               # red de salud del mercado: amplitud, miedo y crédito deciden cuánto invertir (--salud)
 SECTOR_ETF = {
@@ -1116,6 +1118,8 @@ def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=Non
     SPY_FECHAS = c.index
     # tendencia por acción: no comprar las que van bajo su promedio de 200 días
     tendencia = (c[tickers] >= c[tickers].rolling(200, min_periods=120).mean()).values
+    global TENDENCIA
+    TENDENCIA = tendencia
     if CALIDAD is not None:
         FILTRO = PRECIO_OK & AL_DIA & tendencia & (CALIDAD | CRECIMIENTO)
     EXPO = exposicion(c[BENCH], c["VIXY"] if "VIXY" in c.columns else None)
@@ -1548,6 +1552,26 @@ def correr_walk_forward(F, Y, tr_list, gap, seeds, epochs, modelo="fila", frac=1
                 return bloque_p
 
             pred[a:b + 1] = entrenar_sel(np.where(FILTRO[t_fin])[0], "una red, todas")
+            if REBOTE_REAL and CALIDAD is not None and 5 in HORIZONTES:
+                # rebote real: aprende de las empresas de calidad SIN el filtro de tendencia (incluye las
+                # que cayeron); al elegir, solo se miran las que están bajo su promedio de 200 días
+                sel_r = np.where(PRECIO_OK[t_fin] & AL_DIA[t_fin] & CALIDAD[t_fin])[0]
+                Fs = np.ascontiguousarray(Fn[:, sel_r])
+                Yps, Yss = np.ascontiguousarray(Yp[:, sel_r]), Ys[:, sel_r]
+                d_tr = np.arange(t_ini, fit_fin + 1)
+                d_tr = d_tr[np.isfinite(Yss[d_tr]).all(axis=(1, 2))]
+                d_va = np.arange(v_ini, t_fin + 1)
+                d_va = d_va[np.isfinite(Yss[d_va]).all(axis=(1, 2))]
+                d_te = np.arange(a, b + 1)
+                acum_r = np.zeros((len(d_te), len(sel_r), H))
+                for s_ in range(SEEDS_REFUGIO):
+                    t0 = time.time()
+                    net, ep, vl = entrenar_bloque(Fs, Yps, d_tr, d_va, seed=SEMILLA0 + 200 + s_,
+                                                  epochs=epochs, frac=frac, objetivo=objetivo)
+                    acum_r += predecir_bloque(net, Fs, d_te)
+                    print(f"  tramo {k}/{len(tr_list)} [rebote real] semilla {s_}: {len(sel_r)} acciones, "
+                          f"mejor época {ep}, pérdida val {vl:.4f}, {time.time() - t0:.0f}s", flush=True)
+                CARRIL_P.setdefault("reb", np.full((T, N, H), -1e3))[a:b + 1, sel_r] = acum_r / SEEDS_REFUGIO
             if CALIDAD is not None and CRECIMIENTO is not None and not CARRILES_OFF:
                 cal = np.where(FILTRO[t_fin] & CALIDAD[t_fin])[0]
                 cre = np.where(FILTRO[t_fin] & CRECIMIENTO[t_fin] & ~CALIDAD[t_fin])[0]
@@ -1719,6 +1743,8 @@ def crear_parser():
     ap.add_argument("--semilla-causas", type=int, default=0)
     ap.add_argument("--sobre-spy", action="store_true",
                     help="las redes aprenden a estar siempre sobre SPY (castigan solo los días bajo SPY)")
+    ap.add_argument("--rebote-real", action="store_true",
+                    help="rebotes con listado propio: empresas de calidad que cayeron bajo su promedio de 200 días")
     ap.add_argument("--alertas", action="store_true",
                     help="capa de alertas: señales de que una empresa se rompe (Munger invertido)")
     ap.add_argument("--grafo", action="store_true",
@@ -1781,6 +1807,8 @@ def preparar(args):
     SALUD = getattr(args, "salud", False)
     REFUGIO = getattr(args, "refugio", None)
     SEEDS_REFUGIO = getattr(args, "seeds_refugio", 2)
+    global REBOTE_REAL
+    REBOTE_REAL = getattr(args, "rebote_real", False)
     MADURAR = getattr(args, "madurar", False)
     MACRO = getattr(args, "macro", "no")
     FEED = getattr(args, "feed", "iex")
@@ -2213,6 +2241,81 @@ def revision_diaria(S, t0, t1, k=10, banda=10):
         for i in tengo:
             B[t, i] = 1.0 / k
     return B
+
+
+def cartera_red_decide(S, t0, t1, cada=21, partes=3):
+    """La red decide cuántas acciones y cuánto en cada una: usa los MISMOS pesos con que aprendió
+    (softmax de sus notas, como en su entrenamiento), sin un número fijo de acciones. Carteras escalonadas
+    igual que hoy. Si un día no hay ninguna acción válida, esa parte queda en SPY."""
+    T, N = S.shape
+    B = np.zeros((T, N + 1), dtype=np.float32)
+    paso = max(1, cada // partes)
+    def pesos(t):
+        x = np.nan_to_num(S[t], nan=-1e3)
+        ok = x > -100
+        w = np.zeros(N + 1)
+        if not ok.any():
+            w[-1] = 1.0
+            return w
+        z = np.where(ok, x, -np.inf)
+        z = np.exp(z - z[ok].max())
+        w[:N] = z / z.sum()
+        return w
+    actuales = [pesos(t0) for _ in range(partes)]
+    for t in range(t0, t1 + 1):
+        for j in range(partes):
+            if t > t0 and (t - t0 - j * paso) % cada == 0:
+                actuales[j] = pesos(t)
+            B[t] += actuales[j] / partes
+    return B
+
+
+def rebote_listado(S, t0, t1, k=5, cada=5, partes=5):
+    """Rebotes con listado propio: las k mejores notas entre las candidatas (S > -100); si hay menos de k,
+    lo que falta queda en SPY."""
+    T, N = S.shape
+    B = np.zeros((T, N + 1), dtype=np.float32)
+    paso = max(1, cada // partes)
+    def elige(t):
+        x = np.nan_to_num(S[t], nan=-1e3)
+        idx = [i for i in np.argsort(-x)[:k] if x[i] > -100]
+        w = np.zeros(N + 1)
+        for i in idx:
+            w[i] = 1.0 / k
+        w[-1] = 1.0 - len(idx) / k
+        return w
+    actuales = [elige(t0) for _ in range(partes)]
+    for t in range(t0, t1 + 1):
+        for j in range(partes):
+            if t > t0 and (t - t0 - j * paso) % cada == 0:
+                actuales[j] = elige(t)
+            B[t] += actuales[j] / partes
+    return B
+
+
+def medir_notas(S, tr_list, k=10):
+    """¿Qué tan parecidas son las notas de los primeros puestos? y ¿cuánto cambia el top de un día a otro?"""
+    g1, g11, g20, sigue = [], [], [], []
+    for a, b in tr_list:
+        prev = None
+        for t in range(a, b + 1):
+            x = np.nan_to_num(S[t], nan=-1e3)
+            x = x[x > -100]
+            if len(x) < 25:
+                continue
+            o = np.sort(x)[::-1]
+            sd = x.std() + 1e-12
+            g1.append((o[0] - o[k - 1]) / sd)
+            g11.append((o[k - 1] - o[k]) / sd)
+            g20.append((o[k - 1] - o[19]) / sd)
+            top = set(np.argsort(-np.nan_to_num(S[t], nan=-1e3))[:k])
+            if prev is not None:
+                sigue.append(len(top & prev) / k)
+            prev = top
+    if g1:
+        print(f"\nNOTAS DE LA RED (en desviaciones del día): del 1.º al {k}.º hay {np.mean(g1):.2f}; "
+              f"del {k}.º al {k + 1}.º solo {np.mean(g11):.3f}; del {k}.º al 20.º {np.mean(g20):.2f}. "
+              f"De un día al otro siguen {np.mean(sigue):.0%} de las {k} primeras.")
 
 
 def fases_caida(spy_c, entra=0.05, rebota=0.03):
@@ -2818,6 +2921,31 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
                 llenar("_d", lambda a, b: revision_diaria(p21d, a, b, args.k, args.k))
                 filas["revisión diaria (cambia solo lo que la red deja de elegir)"] = (
                     filas.pop("_d") * EXPO[:, None] + filas["rebote 5d (solo)"] * ef)
+            # la red decide cuántas acciones (sus propios pesos, sin número fijo) + medición de sus notas
+            dv = np.concatenate([np.arange(a_, b_ + 1) for a_, b_ in tr_list])
+            if 21 in PRED_RED:
+                medir_notas(PRED_RED[21], tr_list)
+                llenar("_s", lambda a, b: cartera_red_decide(PRED_RED[21], a, b, 21, 3))
+                Bs = filas.pop("_s")
+                n_ef = 1 / np.maximum((Bs[:, :-1] ** 2).sum(1), 1e-9)
+                print(f"  la red decide cuántas: en promedio reparte en {np.mean(n_ef[dv]):.0f} acciones "
+                      f"(mín {np.min(n_ef[dv]):.0f}, máx {np.max(n_ef[dv]):.0f})")
+                filas["la red decide cuántas (carteras)"] = Bs * EXPO[:, None] + filas["rebote 5d (solo)"] * ef
+                if 5 in PRED_RED:
+                    llenar("_s5", lambda a, b: cartera_red_decide(PRED_RED[5], a, b, 5, 5))
+                    filas["la red decide cuántas (carteras y rebotes)"] = Bs * EXPO[:, None] + filas.pop("_s5") * ef
+            # rebote real: listado propio de empresas de calidad que cayeron bajo su promedio de 200 días
+            if "reb" in CARRIL_P and 5 in HORIZONTES and TENDENCIA is not None:
+                S5r = CARRIL_P["reb"][:, :, HORIZONTES.index(5)]
+                cand = PRECIO_OK & AL_DIA & CALIDAD & ~TENDENCIA
+                S5r = np.where(cand & (S5r > -100), S5r, -1e3)
+                print(f"  rebote real: en promedio hay {cand[dv].sum(1).mean():.0f} candidatas por día")
+                llenar("_r", lambda a, b: rebote_listado(S5r, a, b, 5, 5, 5))
+                filas["rebote real (calidad que cayó, 5 mejores)"] = (
+                    filas["red grande 21d"] * EXPO[:, None] + filas.pop("_r") * ef)
+                llenar("_r2", lambda a, b: cartera_red_decide(S5r, a, b, 5, 5))
+                filas["rebote real, la red decide cuántas"] = (
+                    filas["red grande 21d"] * EXPO[:, None] + filas.pop("_r2") * ef)
         # red de mercado (sociología económica) en vez de la regla fija, y el promedio de las dos
         if EXPO_RED is not None and "red grande 21d" in filas:
             for txt, ex in (("red mercado", EXPO_RED), ("regla + red mercado", (EXPO + EXPO_RED) / 2)):
