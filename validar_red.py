@@ -88,6 +88,8 @@ REFUGIO = None              # red de refugios: aprende solo de los días en que 
 SEEDS_REFUGIO = 2           # redes de refugio por tramo (aprenden con menos días: los de caída)
 TRAMOS = None               # (desde, hasta): entrenar solo esos tramos, para repartir en varios trabajos (--tramos 1-5)
 OBJ_CONTINUA = "rico"       # objetivo de la red continua: "rico" (el mejor inversionista) o "spy" (ganarle a diario)
+HISTORICO = False           # sumar las que salieron del S&P 500 (quebraron, fueron compradas o bajaron) (--historico)
+DISPONIBLE = None           # [días, acciones] la acción existía ese día (tenía precio propio)
 CONTINUA = False            # una sola red que nace una vez y aprende día a día (--continua)
 NEURONAS = 32               # tamaño de la red (neuronas por capa); --neuronas para darle más
 RED_DECIDE = False          # una sola red decide todo cada día: qué acciones, cuánto en cada una y cuánto en SPY;
@@ -295,6 +297,41 @@ def datos_demo(modo, seed=0):
     return {"open": mk(open_), "high": mk(high), "low": mk(low), "close": mk(close), "volume": mk(vol)}
 
 
+def salidas_sp500(years, archivo="datos/sp500_intervalos.csv"):
+    """Acciones que salieron del S&P 500 en los últimos 'years' años (quebraron, fueron compradas o bajaron)."""
+    try:
+        d = pd.read_csv(archivo)
+    except Exception as e:  # noqa: BLE001
+        print("  no pude leer el histórico del S&P 500:", e)
+        return []
+    desde = pd.Timestamp(datetime.now() - timedelta(days=365 * years))
+    fin = pd.to_datetime(d["end_date"], errors="coerce")
+    return sorted(set(d.loc[fin >= desde, "ticker"].astype(str).str.replace(".", "-", regex=False)))
+
+
+def miembro_sp500(tickers, fechas, archivo="datos/sp500_intervalos.csv"):
+    """[días, acciones]: True si ese día la acción podía comprarse. Las que salieron del S&P 500 solo mientras
+    estaban dentro; las demás (las que siguen o las del S&P 400/600) siempre."""
+    M = np.ones((len(fechas), len(tickers)), dtype=bool)
+    try:
+        d = pd.read_csv(archivo)
+    except Exception:  # noqa: BLE001
+        return M
+    d["ticker"] = d["ticker"].astype(str).str.replace(".", "-", regex=False)
+    ix = pd.DatetimeIndex(fechas)
+    ix = ix.tz_localize(None) if ix.tz is not None else ix
+    pos = {t: j for j, t in enumerate(tickers)}
+    for t, g in d.groupby("ticker"):
+        if t not in pos or g["end_date"].isna().any():
+            continue                                   # sigue en el índice: siempre se puede comprar
+        dentro = np.zeros(len(ix), dtype=bool)
+        for _, r in g.iterrows():
+            a = pd.Timestamp(r["start_date"]); b = pd.Timestamp(r["end_date"])
+            dentro |= (ix >= a) & (ix <= b)
+        M[:, pos[t]] = dentro
+    return M
+
+
 def limpiar(p):
     cal = p["close"][BENCH].dropna().index
     for k in p:
@@ -303,8 +340,19 @@ def limpiar(p):
         p[k] = p[k].ffill(limit=3)
     p["volume"] = p["volume"].fillna(0.0)
     cols = [c for c in p["close"].columns if c != BENCH and c not in CONTEXTO and c not in CREDITO]
-    malos = [c for c in cols if any(p[k][c].isna().any() for k in ("open", "high", "low", "close"))]
-    buenos = [c for c in cols if c not in malos]
+    global DISPONIBLE
+    if HISTORICO:
+        # las que no existieron todo el período (salieron o entraron a la bolsa) se quedan si tienen 2 años de datos;
+        # los días sin precio quedan marcados como no disponibles (nunca se compran) y con precio plano
+        hay = p["close"][cols].notna()
+        malos = [c for c in cols if hay[c].sum() < 504]
+        buenos = [c for c in cols if c not in malos]
+        DISPONIBLE = hay[buenos].values
+        for k in ("open", "high", "low", "close"):
+            p[k][buenos] = p[k][buenos].ffill().bfill()
+    else:
+        malos = [c for c in cols if any(p[k][c].isna().any() for k in ("open", "high", "low", "close"))]
+        buenos = [c for c in cols if c not in malos]
     if malos:
         print(f"Descartados por datos incompletos ({len(malos)}): {', '.join(malos)}")
     if len(buenos) < 30:
@@ -1129,6 +1177,11 @@ def construir(p, tickers, usar_rel=True, fund=None, close_raw=None, insiders=Non
     TENDENCIA = tendencia
     if CALIDAD is not None:
         FILTRO = PRECIO_OK & AL_DIA & tendencia & (CALIDAD | CRECIMIENTO)
+    if HISTORICO and FILTRO is not None:
+        # solo se puede comprar una acción mientras existía y, si salió del S&P 500, mientras estaba en él
+        FILTRO = FILTRO & miembro_sp500(tickers, c.index)
+        if DISPONIBLE is not None and DISPONIBLE.shape == FILTRO.shape:
+            FILTRO = FILTRO & DISPONIBLE
     EXPO = exposicion(c[BENCH], c["VIXY"] if "VIXY" in c.columns else None)
     return F, Y, R, spyR, c.index
 
@@ -1374,7 +1427,8 @@ def cuenta_red_decide(S1):
 
 
 def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, costo_bps=5.0, epocas_infancia=15,
-                      objetivo="rico", nacen=16, cada_noche=63, min_vivas=4, archivo="red_continua.json", fechas=None):
+                      objetivo="rico", nacen=16, cada_noche=1, ventana=10, max_poda=1, min_vivas=4,
+                      archivo="red_continua.json", fechas=None):
     """UNA red que nace una sola vez y aprende día a día, como un niño:
     - Infancia: aprende con los 2 años anteriores al primer día de prueba.
     - Después, cada día: decide su cuenta (qué acciones de la lista de entrada, cuánto en cada una y cuánto
@@ -1479,7 +1533,8 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
         le nacen neuronas nuevas al área que la red más usa."""
         nonlocal ultima_nota
         st = net.ultimo_st
-        nota = float(np.mean(perdidas[-cada_noche:])) if perdidas else None
+        nota = float(np.mean(perdidas[-ventana:])) if len(perdidas) >= ventana else None
+        nota_ant = float(np.mean(perdidas[-2 * ventana:-ventana])) if len(perdidas) >= 2 * ventana else None
         g = net.gate_prom.numpy() if net.gate_prom is not None else np.ones(len(areas) - 1) / (len(areas) - 1)
         fecha = str(fechas[t].date()) if fechas is not None else str(t)
         with torch.no_grad():
@@ -1491,19 +1546,22 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
                         continue
                     imp = act[a, viv]
                     flojas = viv[imp < 0.1 * imp.mean()]
-                    flojas = flojas[: max(0, len(viv) - min_vivas)]
+                    flojas = flojas[: min(max(0, len(viv) - min_vivas), max_poda)]
                     if len(flojas):
                         net.vivas[a, flojas] = 0.0
                         eventos.append({"fecha": fecha, "tipo": "poda", "area": areas[a], "n": int(len(flojas))})
-            if ultima_nota is not None and nota is not None and nota > ultima_nota - 0.03 * abs(ultima_nota):
+            # si en las últimas ~2 semanas no mejoró respecto de las 2 anteriores, le nacen neuronas (máx. una vez cada 2 semanas)
+            if (nota_ant is not None and nota > nota_ant - 0.03 * abs(nota_ant)
+                    and (ultima_nota is None or t - ultima_nota >= ventana)):
+                ultima_nota = t
                 a = int(np.argmax(g))                                 # el área que más usa
                 for aa in (a, len(areas) - 1):                        # y el área de decisión
                     muertas = np.where(net.vivas[aa].numpy() == 0)[0][:4]
                     if len(muertas):
                         net.vivas[aa, muertas] = 1.0
                         eventos.append({"fecha": fecha, "tipo": "crece", "area": areas[aa], "n": int(len(muertas))})
-        ultima_nota = nota
-        historia.append({"fecha": fecha, "neuronas": {areas[a]: int(net.vivas[a].sum()) for a in range(len(areas))},
+        if (t - p0) % 5 == 0:
+            historia.append({"fecha": fecha, "neuronas": {areas[a]: int(net.vivas[a].sum()) for a in range(len(areas))},
                          "peso": {areas[a]: round(float(g[a]), 3) for a in range(len(areas) - 1)}})
 
     for t in range(p0, fin + 1):
@@ -1999,6 +2057,8 @@ def crear_parser():
     ap.add_argument("--tramos", default=None, help="entrenar solo estos tramos (ej. 1-5) y guardar sus predicciones")
     ap.add_argument("--objetivo-continua", default="rico", choices=["rico", "spy"],
                     help="rico = el mejor inversionista (crecer sin quebrar); spy = ganarle a SPY cada día")
+    ap.add_argument("--historico", action="store_true",
+                    help="sumar las acciones que salieron del S&P 500 en estos años, para aprender de sus fracasos")
     ap.add_argument("--continua", action="store_true",
                     help="una sola red que nace una vez y aprende cada día (sabe lo que tiene y aprende de sus errores)")
     ap.add_argument("--neuronas", type=int, default=32, help="neuronas por capa de la red (más = puede aprender más)")
@@ -2075,6 +2135,8 @@ def preparar(args):
     NEURONAS = getattr(args, "neuronas", 32)
     global CONTINUA
     CONTINUA = getattr(args, "continua", False)
+    global HISTORICO
+    HISTORICO = getattr(args, "historico", False)
     global OBJ_CONTINUA
     OBJ_CONTINUA = getattr(args, "objetivo_continua", "rico")
     global TRAMOS
@@ -2093,7 +2155,13 @@ def preparar(args):
         print(f"MODO PRUEBA con datos inventados ({args.demo}).")
         p = datos_demo(args.demo)
     else:
-        p = a_paneles(descargar_alpaca(args.years, args.cache, args.refresh, obtener_universo(args.universo)))
+        lista = obtener_universo(args.universo)
+        if HISTORICO:
+            sal = salidas_sp500(args.years)
+            nuevas = [t for t in sal if t not in lista]
+            print(f"Histórico: se suman {len(nuevas)} acciones que salieron del S&P 500 en estos {args.years} años")
+            lista = lista + nuevas
+        p = a_paneles(descargar_alpaca(args.years, args.cache, args.refresh, lista))
     p, tickers = limpiar(p)
     tickers = filtrar_liquidas(p, tickers, args.liquidas)
     fund = close_raw = insiders = noticias = None

@@ -1,0 +1,2 @@
+sp500_intervalos.csv: miembros históricos del S&P 500 (fecha de entrada y salida de cada acción).
+Fuente: https://github.com/fja05680/sp500 (MIT License, Copyright (c) 2019-2020 Farrell J. Aultman).

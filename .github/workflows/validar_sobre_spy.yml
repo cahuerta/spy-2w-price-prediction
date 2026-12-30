@@ -24,6 +24,9 @@ on:
       macro:
         description: "Datos de la Reserva Federal (FRED): no / mercado / todo"
         default: "no"
+      historico:
+        description: "Sumar las que salieron del S&P 500 (para aprender de sus fracasos) (si/no)"
+        default: "no"
       continua:
         description: "Una sola red que nace una vez y aprende cada día (si/no)"
         default: "no"
@@ -50,7 +53,7 @@ jobs:
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
-        run: python -u validar_red.py --seeds ${{ inputs.semillas }} --sin-noticias --feed sip --years 10 --alertas ${{ inputs.sobre_spy == 'si' && '--sobre-spy' || '' }} ${{ inputs.rebote_real == 'si' && '--rebote-real' || '' }} ${{ inputs.red_decide == 'si' && '--red-decide' || '' }} ${{ inputs.continua == 'si' && '--continua' || '' }} --macro ${{ inputs.macro }} --objetivo-continua ${{ inputs.objetivo_continua }} --neuronas ${{ inputs.neuronas }} 2>&1 | tee resultados.txt; exit ${PIPESTATUS[0]}
+        run: python -u validar_red.py --seeds ${{ inputs.semillas }} --sin-noticias --feed sip --years 10 --alertas ${{ inputs.sobre_spy == 'si' && '--sobre-spy' || '' }} ${{ inputs.rebote_real == 'si' && '--rebote-real' || '' }} ${{ inputs.red_decide == 'si' && '--red-decide' || '' }} ${{ inputs.continua == 'si' && '--continua' || '' }} ${{ inputs.historico == 'si' && '--historico' || '' }} --macro ${{ inputs.macro }} --objetivo-continua ${{ inputs.objetivo_continua }} --neuronas ${{ inputs.neuronas }} 2>&1 | tee resultados.txt; exit ${PIPESTATUS[0]}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
