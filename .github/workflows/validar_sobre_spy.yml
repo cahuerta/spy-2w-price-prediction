@@ -15,6 +15,9 @@ on:
       red_decide:
         description: "Una sola red decide todo cada día, sin filtros ni reglas (si/no)"
         default: "no"
+      macro:
+        description: "Datos de la Reserva Federal (FRED): no / mercado / todo"
+        default: "no"
       continua:
         description: "Una sola red que nace una vez y aprende cada día (si/no)"
         default: "no"
@@ -40,7 +43,7 @@ jobs:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
-        run: python -u validar_red.py --seeds ${{ inputs.semillas }} --sin-noticias --feed sip --years 10 --alertas ${{ inputs.sobre_spy == 'si' && '--sobre-spy' || '' }} ${{ inputs.rebote_real == 'si' && '--rebote-real' || '' }} ${{ inputs.red_decide == 'si' && '--red-decide' || '' }} ${{ inputs.continua == 'si' && '--continua' || '' }} 2>&1 | tee resultados.txt; exit ${PIPESTATUS[0]}
+        run: python -u validar_red.py --seeds ${{ inputs.semillas }} --sin-noticias --feed sip --years 10 --alertas ${{ inputs.sobre_spy == 'si' && '--sobre-spy' || '' }} ${{ inputs.rebote_real == 'si' && '--rebote-real' || '' }} ${{ inputs.red_decide == 'si' && '--red-decide' || '' }} ${{ inputs.continua == 'si' && '--continua' || '' }} --macro ${{ inputs.macro }} 2>&1 | tee resultados.txt; exit ${PIPESTATUS[0]}
       - name: Mostrar resultado en el resumen
         if: always()
         run: |
