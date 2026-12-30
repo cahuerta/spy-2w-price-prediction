@@ -41,6 +41,7 @@ Uso:
 """
 
 import argparse
+import json
 import os
 import sys
 import time
@@ -86,6 +87,7 @@ CAUSAS = False              # red de causas de caída (causas_caida.py): qué in
 REFUGIO = None              # red de refugios: aprende solo de los días en que cae SPY ("spy") o tecnología ("tec")
 SEEDS_REFUGIO = 2           # redes de refugio por tramo (aprenden con menos días: los de caída)
 TRAMOS = None               # (desde, hasta): entrenar solo esos tramos, para repartir en varios trabajos (--tramos 1-5)
+OBJ_CONTINUA = "rico"       # objetivo de la red continua: "rico" (el mejor inversionista) o "spy" (ganarle a diario)
 CONTINUA = False            # una sola red que nace una vez y aprende día a día (--continua)
 NEURONAS = 32               # tamaño de la red (neuronas por capa); --neuronas para darle más
 RED_DECIDE = False          # una sola red decide todo cada día: qué acciones, cuánto en cada una y cuánto en SPY;
@@ -1273,6 +1275,9 @@ def crear_red_bloque(nf, nout, hid=32, heads=4, n_precio=None, grupos=None, graf
             # se mueven como ella en los últimos 60 días (se calcula dentro, con los mismos datos de entrada)
             self.grafo = nn.Sequential(nn.Linear(2 * hid, hid), nn.GELU(), nn.Linear(hid, hid)) if grafo else None
             self.n0 = nn.LayerNorm(hid) if grafo else None
+            # neuronas vivas por área (para crecer y podar como el cerebro): 1 = viva, 0 = sin nacer o podada
+            self.register_buffer("vivas", torch.ones(len(nombres) + 1, hid))
+            self.ultimo_st = None
 
         def vecinos(self, x, e, k=5):
             r = x[..., 1]                              # retorno vs SPY de cada día de la ventana [días, acciones, barras]
@@ -1296,6 +1301,8 @@ def crear_red_bloque(nf, nout, hid=32, heads=4, n_precio=None, grupos=None, graf
                 ultimo = x[:, :, -1, :]                # cifras vigentes hoy
                 es = [e] + [m(ultimo[..., ix]) for m, ix in zip(self.mlps, grupos.values())]
                 st = torch.stack(es, dim=2)            # [días, acciones, filosofías, hid]
+                st = st * self.vivas[:-1]               # solo trabajan las neuronas vivas de cada área
+                self.ultimo_st = st.detach()
                 g = torch.softmax(self.gate(st.flatten(2)), dim=-1)
                 self.gate_prom = g.detach().mean(dim=(0, 1))
                 e = (g.unsqueeze(-1) * st).sum(dim=2)
@@ -1304,6 +1311,7 @@ def crear_red_bloque(nf, nout, hid=32, heads=4, n_precio=None, grupos=None, graf
             a, _ = self.att(e, e, e, need_weights=False)  # cada acción mira a todas las demás
             e = self.n1(e + self.drop(a))
             e = self.n2(e + self.drop(self.ff(e)))
+            e = e * self.vivas[-1]                     # área de decisión
             return self.out(e)                         # [días, acciones, horizontes]
 
     return RedBloque()
@@ -1362,7 +1370,8 @@ def cuenta_red_decide(S1):
     return W
 
 
-def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, costo_bps=5.0, epocas_infancia=15):
+def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, costo_bps=5.0, epocas_infancia=15,
+                      objetivo="rico", nacen=16, cada_noche=63, min_vivas=4, archivo="red_continua.json", fechas=None):
     """UNA red que nace una sola vez y aprende día a día, como un niño:
     - Infancia: aprende con los 2 años anteriores al primer día de prueba.
     - Después, cada día: decide su cuenta (qué acciones de la lista de entrada, cuánto en cada una y cuánto
@@ -1386,6 +1395,13 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
     n = len(sel)
     net = crear_red_bloque(nf, Y.shape[2], hid=NEURONAS, n_precio=NF_PRECIO, grupos=GRUPOS, grafo=GRAFO)
     tengo_peso = torch.nn.Parameter(torch.zeros(1))              # cuánto valora seguir con lo que ya tiene
+    # nace pequeña: cada área parte con 'nacen' neuronas vivas (de NEURONAS posibles)
+    areas = list(net.nombres) + ["Decisión"]
+    with torch.no_grad():
+        net.vivas.zero_()
+        net.vivas[:, :min(nacen, NEURONAS)] = 1.0
+    eventos, historia = [], []
+    Rs = np.nan_to_num(R[:, sel]).astype(np.float32)
     opt = torch.optim.Adam(list(net.parameters()) + [tengo_peso], lr=LR, weight_decay=1e-4)
     W = np.zeros((T, n + 1), dtype=np.float32)
     W[:, -1] = 1.0                                                # antes de nacer: todo en SPY
@@ -1406,11 +1422,22 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
         net.train()
         w_ant = torch.from_numpy(W[d[0] - 1])
         w = pesos(d, w_ant)
-        y = torch.from_numpy(Y1[d])
         giro = torch.cat([(w[:1] - w_ant).abs().sum(1), (w[1:] - w[:-1]).abs().sum(1)])
-        pe = (w[:, :-1] * y).sum(1) - costo_bps * 1e-4 * giro
-        loss = -pe.mean() / (torch.relu(-pe).pow(2).mean().sqrt() + 1e-4)
+        if objetivo == "rico":
+            # el mejor inversionista: crecer lo más posible sin quebrar (crecimiento compuesto = log del capital),
+            # castigando fuerte las caídas desde el máximo
+            ra = torch.from_numpy(Rs[d + 2])
+            sp = torch.from_numpy(spyR[d + 2].astype(np.float32))
+            ret = (w[:, :-1] * ra).sum(1) + w[:, -1] * sp - costo_bps * 1e-4 * giro
+            cap = torch.cumsum(torch.log1p(ret.clamp(min=-0.9)), 0)
+            caida = torch.exp(cap) / torch.exp(torch.cummax(cap, 0).values) - 1
+            loss = -(torch.log1p(ret.clamp(min=-0.9)).mean() * 100) + 5.0 * (-caida).mean() * 100
+        else:
+            y = torch.from_numpy(Y1[d])
+            pe = (w[:, :-1] * y).sum(1) - costo_bps * 1e-4 * giro
+            loss = -pe.mean() / (torch.relu(-pe).pow(2).mean().sqrt() + 1e-4)
         opt.zero_grad(); loss.backward(); opt.step()
+        return float(loss.detach())
 
     # infancia
     t0 = time.time()
@@ -1421,6 +1448,40 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
     # vida: decide cada día y aprende de lo que ya pasó
     fin = tr_list[-1][1]
     t0 = time.time()
+    perdidas, ultima_nota = [], None
+
+    def noche(t):
+        """Cada ~3 meses, de noche: poda las neuronas que casi no trabajan y, si dejó de mejorar,
+        le nacen neuronas nuevas al área que la red más usa."""
+        nonlocal ultima_nota
+        st = net.ultimo_st
+        nota = float(np.mean(perdidas[-cada_noche:])) if perdidas else None
+        g = net.gate_prom.numpy() if net.gate_prom is not None else np.ones(len(areas) - 1) / (len(areas) - 1)
+        fecha = str(fechas[t].date()) if fechas is not None else str(t)
+        with torch.no_grad():
+            if st is not None:
+                act = st.abs().mean(dim=(0, 1)).numpy()            # [áreas, hid]
+                for a in range(len(areas) - 1):
+                    viv = np.where(net.vivas[a].numpy() > 0)[0]
+                    if len(viv) <= min_vivas:
+                        continue
+                    imp = act[a, viv]
+                    flojas = viv[imp < 0.1 * imp.mean()]
+                    flojas = flojas[: max(0, len(viv) - min_vivas)]
+                    if len(flojas):
+                        net.vivas[a, flojas] = 0.0
+                        eventos.append({"fecha": fecha, "tipo": "poda", "area": areas[a], "n": int(len(flojas))})
+            if ultima_nota is not None and nota is not None and nota > ultima_nota - 0.03 * abs(ultima_nota):
+                a = int(np.argmax(g))                                 # el área que más usa
+                for aa in (a, len(areas) - 1):                        # y el área de decisión
+                    muertas = np.where(net.vivas[aa].numpy() == 0)[0][:4]
+                    if len(muertas):
+                        net.vivas[aa, muertas] = 1.0
+                        eventos.append({"fecha": fecha, "tipo": "crece", "area": areas[aa], "n": int(len(muertas))})
+        ultima_nota = nota
+        historia.append({"fecha": fecha, "neuronas": {areas[a]: int(net.vivas[a].sum()) for a in range(len(areas))},
+                         "peso": {areas[a]: round(float(g[a]), 3) for a in range(len(areas) - 1)}})
+
     for t in range(p0, fin + 1):
         net.eval()
         with torch.no_grad():
@@ -1432,10 +1493,23 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
             else:
                 i0 = rng.integers(w0, conocido - bloque + 1)        # repaso de un tiempo antiguo
                 d = np.arange(i0, i0 + bloque)
-            aprender(d)
+            l_ = aprender(d)
+            if k == 0:
+                perdidas.append(l_)
+        if (t - p0) % cada_noche == cada_noche - 1:
+            noche(t)
         if (t - p0) % 250 == 0:
             print(f"  red continua: día {t - p0} de {fin - p0}, {time.time() - t0:.0f}s, "
                   f"valora lo que tiene: {float(tengo_peso.detach()):+.2f}", flush=True)
+    noche(fin)
+    try:
+        with open(archivo, "w") as fh:
+            json.dump({"areas": areas, "maximo": NEURONAS, "eventos": eventos, "historia": historia,
+                       "objetivo": objetivo}, fh, ensure_ascii=False)
+        print(f"  red continua: {len([e for e in eventos if e['tipo'] == 'crece'])} crecimientos, "
+              f"{len([e for e in eventos if e['tipo'] == 'poda'])} podas; neuronas al final: {historia[-1]['neuronas']}")
+    except Exception as ex:
+        print("  no pude guardar el esquema de la red:", ex)
     Wf = np.zeros((T, N + 1), dtype=np.float32)
     Wf[:, sel] = W[:, :-1]
     Wf[:, -1] = W[:, -1]
@@ -1889,6 +1963,8 @@ def crear_parser():
     ap.add_argument("--sobre-spy", action="store_true",
                     help="las redes aprenden a estar siempre sobre SPY (castigan solo los días bajo SPY)")
     ap.add_argument("--tramos", default=None, help="entrenar solo estos tramos (ej. 1-5) y guardar sus predicciones")
+    ap.add_argument("--objetivo-continua", default="rico", choices=["rico", "spy"],
+                    help="rico = el mejor inversionista (crecer sin quebrar); spy = ganarle a SPY cada día")
     ap.add_argument("--continua", action="store_true",
                     help="una sola red que nace una vez y aprende cada día (sabe lo que tiene y aprende de sus errores)")
     ap.add_argument("--neuronas", type=int, default=32, help="neuronas por capa de la red (más = puede aprender más)")
@@ -1965,6 +2041,8 @@ def preparar(args):
     NEURONAS = getattr(args, "neuronas", 32)
     global CONTINUA
     CONTINUA = getattr(args, "continua", False)
+    global OBJ_CONTINUA
+    OBJ_CONTINUA = getattr(args, "objetivo_continua", "rico")
     global TRAMOS
     if getattr(args, "tramos", None):
         a_, b_ = args.tramos.split("-")
@@ -3261,7 +3339,7 @@ def ejecutar(modelo, args, F, Y, R, spyR, tr_list, gap):
                                            "alfa": "ganarle a SPY descontando el riesgo (beta) de lo que elige"}
           .get(obj, "ordenar acciones"))
     if CONTINUA and modelo == "bloque":
-        Wc = aprender_continuo(F, Y, R, spyR, tr_list, seed=SEMILLA0)
+        Wc = aprender_continuo(F, Y, R, spyR, tr_list, seed=SEMILLA0, objetivo=OBJ_CONTINUA, fechas=FECHAS_ACT)
         informe_continuo(Wc, R, spyR, tr_list, FECHAS_ACT)
         return []
     if getattr(args, "sumar_pred", None) and modelo == "bloque":

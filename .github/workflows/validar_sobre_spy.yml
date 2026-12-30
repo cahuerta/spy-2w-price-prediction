@@ -15,6 +15,12 @@ on:
       red_decide:
         description: "Una sola red decide todo cada día, sin filtros ni reglas (si/no)"
         default: "no"
+      objetivo_continua:
+        description: "Objetivo de la red continua: rico (el mejor inversionista) / spy"
+        default: "rico"
+      neuronas:
+        description: "Neuronas máximas por área"
+        default: "32"
       macro:
         description: "Datos de la Reserva Federal (FRED): no / mercado / todo"
         default: "no"
@@ -43,7 +49,13 @@ jobs:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
-        run: python -u validar_red.py --seeds ${{ inputs.semillas }} --sin-noticias --feed sip --years 10 --alertas ${{ inputs.sobre_spy == 'si' && '--sobre-spy' || '' }} ${{ inputs.rebote_real == 'si' && '--rebote-real' || '' }} ${{ inputs.red_decide == 'si' && '--red-decide' || '' }} ${{ inputs.continua == 'si' && '--continua' || '' }} --macro ${{ inputs.macro }} 2>&1 | tee resultados.txt; exit ${PIPESTATUS[0]}
+        run: python -u validar_red.py --seeds ${{ inputs.semillas }} --sin-noticias --feed sip --years 10 --alertas ${{ inputs.sobre_spy == 'si' && '--sobre-spy' || '' }} ${{ inputs.rebote_real == 'si' && '--rebote-real' || '' }} ${{ inputs.red_decide == 'si' && '--red-decide' || '' }} ${{ inputs.continua == 'si' && '--continua' || '' }} --macro ${{ inputs.macro }} --objetivo-continua ${{ inputs.objetivo_continua }} --neuronas ${{ inputs.neuronas }} 2>&1 | tee resultados.txt; exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: red-continua-${{ inputs.semillas }}
+          path: red_continua.json
+          if-no-files-found: ignore
       - name: Mostrar resultado en el resumen
         if: always()
         run: |
