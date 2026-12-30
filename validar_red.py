@@ -86,6 +86,7 @@ CAUSAS = False              # red de causas de caída (causas_caida.py): qué in
 REFUGIO = None              # red de refugios: aprende solo de los días en que cae SPY ("spy") o tecnología ("tec")
 SEEDS_REFUGIO = 2           # redes de refugio por tramo (aprenden con menos días: los de caída)
 TRAMOS = None               # (desde, hasta): entrenar solo esos tramos, para repartir en varios trabajos (--tramos 1-5)
+CONTINUA = False            # una sola red que nace una vez y aprende día a día (--continua)
 NEURONAS = 32               # tamaño de la red (neuronas por capa); --neuronas para darle más
 RED_DECIDE = False          # una sola red decide todo cada día: qué acciones, cuánto en cada una y cuánto en SPY;
                             # sin filtros ni números fijos; su nota: ganarle a SPY cada día, con comisiones (--red-decide)
@@ -1361,6 +1362,109 @@ def cuenta_red_decide(S1):
     return W
 
 
+def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, costo_bps=5.0, epocas_infancia=15):
+    """UNA red que nace una sola vez y aprende día a día, como un niño:
+    - Infancia: aprende con los 2 años anteriores al primer día de prueba.
+    - Después, cada día: decide su cuenta (qué acciones de la lista de entrada, cuánto en cada una y cuánto
+      en SPY) SABIENDO LO QUE TIENE; y apenas se conoce el resultado de un día (2 días después), aprende de
+      él (aciertos y errores) y repasa días antiguos al azar para no olvidar (como el cerebro al soñar).
+    - Su única nota: ganarle a SPY cada día, descontando la comisión de lo que cambia; castiga solo los
+      días bajo SPY. Nunca ve el futuro: solo aprende de días cuyo resultado ya pasó."""
+    import torch
+    T, N, nf = F.shape
+    torch.manual_seed(seed)
+    rng = np.random.default_rng(seed)
+    p0 = tr_list[0][0]
+    w1 = p0 - 3
+    w0 = max(LOOKBACK + 1, w1 - TRAIN_DAYS + 1)
+    sel = np.where(FILTRO.any(axis=0))[0] if FILTRO is not None else np.arange(N)
+    mu = F[w0:w1 + 1][:, sel].reshape(-1, nf).mean(axis=0)
+    sd = F[w0:w1 + 1][:, sel].reshape(-1, nf).std(axis=0) + 1e-6
+    Fs = np.clip((F[:, sel] - mu) / sd, -5, 5).astype(np.float32)
+    Y1 = np.nan_to_num(Y[:, sel, 0]).astype(np.float32)          # lo que le ganó cada acción a SPY al día siguiente
+    M = (FILTRO[:, sel] if FILTRO is not None else np.ones((T, len(sel)), bool))
+    n = len(sel)
+    net = crear_red_bloque(nf, Y.shape[2], hid=NEURONAS, n_precio=NF_PRECIO, grupos=GRUPOS, grafo=GRAFO)
+    tengo_peso = torch.nn.Parameter(torch.zeros(1))              # cuánto valora seguir con lo que ya tiene
+    opt = torch.optim.Adam(list(net.parameters()) + [tengo_peso], lr=LR, weight_decay=1e-4)
+    W = np.zeros((T, n + 1), dtype=np.float32)
+    W[:, -1] = 1.0                                                # antes de nacer: todo en SPY
+
+    def pesos(d, w_ant):
+        """Cuenta de cada día del bloque d (seguidos), decidiendo uno tras otro con lo que tenía."""
+        o = net(lote_bloque(Fs, d))[:, :, 0]
+        m = torch.from_numpy(M[d])
+        sal, w = [], w_ant
+        for j in range(len(d)):
+            lg = o[j] + tengo_peso * w[:-1] * 10.0
+            lg = torch.where(m[j], lg, torch.full_like(lg, -1e4))
+            w = torch.softmax(torch.cat([lg, torch.zeros(1)]), dim=0)
+            sal.append(w)
+        return torch.stack(sal)
+
+    def aprender(d):
+        net.train()
+        w_ant = torch.from_numpy(W[d[0] - 1])
+        w = pesos(d, w_ant)
+        y = torch.from_numpy(Y1[d])
+        giro = torch.cat([(w[:1] - w_ant).abs().sum(1), (w[1:] - w[:-1]).abs().sum(1)])
+        pe = (w[:, :-1] * y).sum(1) - costo_bps * 1e-4 * giro
+        loss = -pe.mean() / (torch.relu(-pe).pow(2).mean().sqrt() + 1e-4)
+        opt.zero_grad(); loss.backward(); opt.step()
+
+    # infancia
+    t0 = time.time()
+    for ep in range(epocas_infancia):
+        for i0 in rng.permutation(np.arange(w0, w1 - 2 - bloque))[: (w1 - w0) // bloque]:
+            aprender(np.arange(i0, i0 + bloque))
+    print(f"  red continua: infancia lista ({epocas_infancia} repasos de {w1 - w0} días, {time.time() - t0:.0f}s)", flush=True)
+    # vida: decide cada día y aprende de lo que ya pasó
+    fin = tr_list[-1][1]
+    t0 = time.time()
+    for t in range(p0, fin + 1):
+        net.eval()
+        with torch.no_grad():
+            W[t] = pesos(np.array([t]), torch.from_numpy(W[t - 1]))[0].numpy()
+        conocido = t - 2                                           # último día cuyo resultado ya se sabe
+        for k in range(pasos_dia):
+            if k == 0:
+                d = np.arange(conocido - bloque + 1, conocido + 1)  # lo más reciente: aciertos y errores
+            else:
+                i0 = rng.integers(w0, conocido - bloque + 1)        # repaso de un tiempo antiguo
+                d = np.arange(i0, i0 + bloque)
+            aprender(d)
+        if (t - p0) % 250 == 0:
+            print(f"  red continua: día {t - p0} de {fin - p0}, {time.time() - t0:.0f}s, "
+                  f"valora lo que tiene: {float(tengo_peso.detach()):+.2f}", flush=True)
+    Wf = np.zeros((T, N + 1), dtype=np.float32)
+    Wf[:, sel] = W[:, :-1]
+    Wf[:, -1] = W[:, -1]
+    return Wf
+
+
+def informe_continuo(W, R, spyR, tr_list, fechas, costo_bps=5.0):
+    """¿Va acertando más con el tiempo? Año por año: % de días que le ganó a SPY y cuánto le ganó."""
+    Rn = np.nan_to_num(R)
+    dias = np.concatenate([np.arange(a, min(b, len(spyR) - 3) + 1) for a, b in tr_list])
+    giro = np.r_[0.0, np.abs(np.diff(W, axis=0)).sum(1)]
+    net = np.array([(W[t, :-1] * Rn[t + 2]).sum() + W[t, -1] * spyR[t + 2] - costo_bps * 1e-4 * giro[t] for t in dias])
+    spy = spyR[dias + 2]
+    ex = net - spy
+    print("\nRED CONTINUA — ¿va acertando más con el tiempo? (año por año, días que nunca vio)")
+    print(f"  {'año':>6}{'gana días':>11}{'le ganó a SPY':>15}{'en SPY':>8}{'cambia/día':>12}")
+    años = np.array([fechas[t].year for t in dias])
+    for a in sorted(set(años)):
+        m = años == a
+        print(f"  {a:>6}{(ex[m] > 0).mean() * 100:>10.0f}%{(np.prod(1 + net[m]) / np.prod(1 + spy[m]) - 1) * 100:>14.1f}%"
+              f"{W[dias[m], -1].mean() * 100:>7.0f}%{giro[dias[m]].mean() / 2 * 100:>11.0f}%")
+    tot = np.prod(1 + net) ** (252 / len(net)) - 1
+    ts = np.prod(1 + spy) ** (252 / len(spy)) - 1
+    rel = np.cumprod(1 + net) / np.cumprod(1 + spy)
+    g21 = (rel[21:] / rel[:-21] > 1).mean()
+    print(f"  TOTAL: {tot * 100:.1f}%/año vs SPY {ts * 100:.1f}%/año · gana {(ex > 0).mean() * 100:.0f}% de los días · "
+          f"gana {g21 * 100:.0f}% de los meses · peor vs SPY {(rel / np.maximum.accumulate(rel) - 1).min() * 100:.1f}%")
+
+
 def entrenar_bloque(Fn, Ys, dias_tr, dias_va, seed, epochs, batch_dias=8, paciencia=8, frac=1.0,
                     objetivo="ranking", inicial=None):
     import torch
@@ -1785,6 +1889,8 @@ def crear_parser():
     ap.add_argument("--sobre-spy", action="store_true",
                     help="las redes aprenden a estar siempre sobre SPY (castigan solo los días bajo SPY)")
     ap.add_argument("--tramos", default=None, help="entrenar solo estos tramos (ej. 1-5) y guardar sus predicciones")
+    ap.add_argument("--continua", action="store_true",
+                    help="una sola red que nace una vez y aprende cada día (sabe lo que tiene y aprende de sus errores)")
     ap.add_argument("--neuronas", type=int, default=32, help="neuronas por capa de la red (más = puede aprender más)")
     ap.add_argument("--red-decide", action="store_true",
                     help="una sola red decide todo cada día (acciones, pesos y cuánto en SPY), sin filtros ni reglas")
@@ -1857,6 +1963,8 @@ def preparar(args):
     RED_DECIDE = getattr(args, "red_decide", False)
     global NEURONAS
     NEURONAS = getattr(args, "neuronas", 32)
+    global CONTINUA
+    CONTINUA = getattr(args, "continua", False)
     global TRAMOS
     if getattr(args, "tramos", None):
         a_, b_ = args.tramos.split("-")
@@ -3152,6 +3260,10 @@ def ejecutar(modelo, args, F, Y, R, spyR, tr_list, gap):
     print("Objetivo de entrenamiento: " + {"portafolio": "ganarle a SPY (portafolio)",
                                            "alfa": "ganarle a SPY descontando el riesgo (beta) de lo que elige"}
           .get(obj, "ordenar acciones"))
+    if CONTINUA and modelo == "bloque":
+        Wc = aprender_continuo(F, Y, R, spyR, tr_list, seed=SEMILLA0)
+        informe_continuo(Wc, R, spyR, tr_list, FECHAS_ACT)
+        return []
     if getattr(args, "sumar_pred", None) and modelo == "bloque":
         pred = sumar_predicciones(args.sumar_pred.split(","))
     else:
