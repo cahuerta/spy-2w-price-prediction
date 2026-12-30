@@ -1276,7 +1276,8 @@ def crear_red_bloque(nf, nout, hid=32, heads=4, n_precio=None, grupos=None, graf
             self.grafo = nn.Sequential(nn.Linear(2 * hid, hid), nn.GELU(), nn.Linear(hid, hid)) if grafo else None
             self.n0 = nn.LayerNorm(hid) if grafo else None
             # neuronas vivas por área (para crecer y podar como el cerebro): 1 = viva, 0 = sin nacer o podada
-            self.register_buffer("vivas", torch.ones(len(nombres) + 1, hid))
+            # (no se guarda en el modelo: así los modelos ya entrenados se siguen cargando igual)
+            self.vivas = None
             self.ultimo_st = None
 
         def vecinos(self, x, e, k=5):
@@ -1301,7 +1302,8 @@ def crear_red_bloque(nf, nout, hid=32, heads=4, n_precio=None, grupos=None, graf
                 ultimo = x[:, :, -1, :]                # cifras vigentes hoy
                 es = [e] + [m(ultimo[..., ix]) for m, ix in zip(self.mlps, grupos.values())]
                 st = torch.stack(es, dim=2)            # [días, acciones, filosofías, hid]
-                st = st * self.vivas[:-1]               # solo trabajan las neuronas vivas de cada área
+                if self.vivas is not None:
+                    st = st * self.vivas[:-1]           # solo trabajan las neuronas vivas de cada área
                 self.ultimo_st = st.detach()
                 g = torch.softmax(self.gate(st.flatten(2)), dim=-1)
                 self.gate_prom = g.detach().mean(dim=(0, 1))
@@ -1311,7 +1313,8 @@ def crear_red_bloque(nf, nout, hid=32, heads=4, n_precio=None, grupos=None, graf
             a, _ = self.att(e, e, e, need_weights=False)  # cada acción mira a todas las demás
             e = self.n1(e + self.drop(a))
             e = self.n2(e + self.drop(self.ff(e)))
-            e = e * self.vivas[-1]                     # área de decisión
+            if self.vivas is not None:
+                e = e * self.vivas[-1]                 # área de decisión
             return self.out(e)                         # [días, acciones, horizontes]
 
     return RedBloque()
@@ -1397,9 +1400,8 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
     tengo_peso = torch.nn.Parameter(torch.zeros(1))              # cuánto valora seguir con lo que ya tiene
     # nace pequeña: cada área parte con 'nacen' neuronas vivas (de NEURONAS posibles)
     areas = list(net.nombres) + ["Decisión"]
-    with torch.no_grad():
-        net.vivas.zero_()
-        net.vivas[:, :min(nacen, NEURONAS)] = 1.0
+    net.vivas = torch.zeros(len(areas), NEURONAS)
+    net.vivas[:, :min(nacen, NEURONAS)] = 1.0
     eventos, historia = [], []
     Rs = np.nan_to_num(R[:, sel]).astype(np.float32)
     opt = torch.optim.Adam(list(net.parameters()) + [tengo_peso], lr=LR, weight_decay=1e-4)
