@@ -752,10 +752,82 @@
    "motivo": "rebotes: rota la parte 5"
   },
   "2026-12-30": {
-   "ordenes": [],
+   "ordenes": [
+    {
+     "accion": "STX",
+     "lado": "venta",
+     "monto": 1788.05,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 1"
+    },
+    {
+     "accion": "WDC",
+     "lado": "venta",
+     "monto": 1643.17,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 1"
+    },
+    {
+     "accion": "TER",
+     "lado": "venta",
+     "monto": 1629.16,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 1"
+    },
+    {
+     "accion": "MTSI",
+     "lado": "venta",
+     "monto": 1573.17,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 1"
+    },
+    {
+     "accion": "VICR",
+     "lado": "venta",
+     "monto": 1437.5,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 1"
+    },
+    {
+     "accion": "LSCC",
+     "lado": "compra",
+     "monto": 1577.53,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 1"
+    },
+    {
+     "accion": "TTMI",
+     "lado": "compra",
+     "monto": 1596.53,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 1"
+    },
+    {
+     "accion": "IESC",
+     "lado": "compra",
+     "monto": 1658.52,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 1"
+    },
+    {
+     "accion": "MXL",
+     "lado": "compra",
+     "monto": 1681.81,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 1"
+    },
+    {
+     "accion": "COHR",
+     "lado": "compra",
+     "monto": 1708.75,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 1"
+    }
+   ],
    "dia": 20,
    "expo": 0.5,
-   "rota_hoy": []
+   "rota_hoy": [],
+   "motivo": "rebotes: rota la parte 1"
   }
  },
  "carteras": [
@@ -1504,9 +1576,89 @@
    "lado": "compra",
    "cant": 24.878210806,
    "precio": 67.74
+  },
+  "e091dce3-d491-492d-86a9-e9b7270a91e3": {
+   "f": "2026-12-30",
+   "t": "2026-12-30 15:53:16.202126+00:00",
+   "accion": "STX",
+   "lado": "venta",
+   "cant": 2.947982787,
+   "precio": 606.53
+  },
+  "951735b5-2886-4585-9f58-a9800902f42c": {
+   "f": "2026-12-30",
+   "t": "2026-12-30 15:53:17.147219+00:00",
+   "accion": "WDC",
+   "lado": "venta",
+   "cant": 4.660785704,
+   "precio": 352.55
+  },
+  "e393d28d-2eb0-473a-b056-f95b400e4c9f": {
+   "f": "2026-12-30",
+   "t": "2026-12-30 15:53:18.033545+00:00",
+   "accion": "TER",
+   "lado": "venta",
+   "cant": 7.449926833,
+   "precio": 218.68
+  },
+  "d3db3c06-42e1-4a18-ae17-500c051b46e8": {
+   "f": "2026-12-30",
+   "t": "2026-12-30 15:53:17.035546+00:00",
+   "accion": "MTSI",
+   "lado": "venta",
+   "cant": 6.830026483,
+   "precio": 230.33
+  },
+  "e1a15a66-a43f-494f-8b4a-dd36dd271316": {
+   "f": "2026-12-30",
+   "t": "2026-12-30 15:53:17.134825+00:00",
+   "accion": "VICR",
+   "lado": "venta",
+   "cant": 11.61889751,
+   "precio": 123.72
+  },
+  "e0327087-78c1-4cbf-a05f-5abc42375669": {
+   "f": "2026-12-30",
+   "t": "2026-12-30 15:53:19.765444+00:00",
+   "accion": "LSCC",
+   "lado": "compra",
+   "cant": 8.540522981,
+   "precio": 184.71
+  },
+  "c50672bd-82e6-4064-81f7-4bf62e42b364": {
+   "f": "2026-12-30",
+   "t": "2026-12-30 15:53:18.830675+00:00",
+   "accion": "TTMI",
+   "lado": "compra",
+   "cant": 23.471695338,
+   "precio": 68.018947
+  },
+  "2bd1eac2-00d1-4f9f-a4ec-be6f0291e0a9": {
+   "f": "2026-12-30",
+   "t": "2026-12-30 15:53:17.780651+00:00",
+   "accion": "IESC",
+   "lado": "compra",
+   "cant": 9.736468239,
+   "precio": 170.34
+  },
+  "862f64af-319c-4eb1-98ab-17cb3714b3ed": {
+   "f": "2026-12-30",
+   "t": "2026-12-30 15:53:18.409511+00:00",
+   "accion": "MXL",
+   "lado": "compra",
+   "cant": 37.565333928,
+   "precio": 44.77
+  },
+  "bf2c16e9-4dc4-4b1c-8af0-c72074d52f50": {
+   "f": "2026-12-30",
+   "t": "2026-12-30 15:53:19.749524+00:00",
+   "accion": "COHR",
+   "lado": "compra",
+   "cant": 6.945793176,
+   "precio": 246.01078
   }
  },
- "carteras_desde": "2026-12-29",
+ "carteras_desde": "2026-12-30",
  "modelo": "2026-09-23",
  "rotaciones": {
   "0": 0,
@@ -1516,14 +1668,14 @@
  "rebotes": [
   {
    "p": 1,
-   "n": 15,
-   "datos": "2026-12-21",
+   "n": 20,
+   "datos": "2026-12-29",
    "acciones": [
-    "TER",
-    "MTSI",
-    "STX",
-    "VICR",
-    "WDC"
+    "TTMI",
+    "COHR",
+    "LSCC",
+    "IESC",
+    "MXL"
    ]
   },
   {
