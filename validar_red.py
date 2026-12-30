@@ -765,7 +765,7 @@ def panel_fundamentales(datos, tickers, fechas, close_raw, insiders=None, notici
     print(f"Fundamentales: {con_datos} de {N} acciones con datos de la SEC.")
 
     with np.errstate(all="ignore"):
-        cr = close_raw.reindex(fechas)[tickers].values
+        cr = close_raw.reindex(index=fechas, columns=tickers).ffill().values   # si falta alguna, queda vacía
         mcap = cr * base["acc"]
         mcap = np.where(mcap > 0, mcap, np.nan)
         pat = np.where(base["pat"] > 0, base["pat"], np.nan)
