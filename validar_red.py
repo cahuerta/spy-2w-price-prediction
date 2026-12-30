@@ -85,6 +85,8 @@ SPY_FECHAS = None           # fechas de SPY_C
 CAUSAS = False              # red de causas de caída (causas_caida.py): qué inició la caída → cuánto dura y baja
 REFUGIO = None              # red de refugios: aprende solo de los días en que cae SPY ("spy") o tecnología ("tec")
 SEEDS_REFUGIO = 2           # redes de refugio por tramo (aprenden con menos días: los de caída)
+TRAMOS = None               # (desde, hasta): entrenar solo esos tramos, para repartir en varios trabajos (--tramos 1-5)
+NEURONAS = 32               # tamaño de la red (neuronas por capa); --neuronas para darle más
 RED_DECIDE = False          # una sola red decide todo cada día: qué acciones, cuánto en cada una y cuánto en SPY;
                             # sin filtros ni números fijos; su nota: ganarle a SPY cada día, con comisiones (--red-decide)
 REBOTE_REAL = False         # rebotes con listado propio: empresas de calidad bajo su promedio de 200 días (--rebote-real)
@@ -1366,7 +1368,7 @@ def entrenar_bloque(Fn, Ys, dias_tr, dias_va, seed, epochs, batch_dias=8, pacien
 
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    net = crear_red_bloque(Fn.shape[2], Ys.shape[2], n_precio=NF_PRECIO, grupos=GRUPOS, grafo=GRAFO)
+    net = crear_red_bloque(Fn.shape[2], Ys.shape[2], hid=NEURONAS, n_precio=NF_PRECIO, grupos=GRUPOS, grafo=GRAFO)
     lr = LR
     if inicial is not None:                         # madurar: sigue desde lo que ya sabía, aprende más suave
         net.load_state_dict(inicial)
@@ -1511,6 +1513,8 @@ def correr_walk_forward(F, Y, tr_list, gap, seeds, epochs, modelo="fila", frac=1
     pred = np.full((T, N, H), np.nan)
     val_len = int(TRAIN_DAYS * VAL_FRAC)
     for k, (a, b) in enumerate(tr_list, 1):
+        if TRAMOS and not (TRAMOS[0] <= k <= TRAMOS[1]):
+            continue                                # otro trabajo entrena este tramo (--tramos)
         t_fin = a - gap - 1
         t_ini = t_fin - TRAIN_DAYS + 1
         v_ini = t_fin - val_len + 1
@@ -1780,6 +1784,8 @@ def crear_parser():
     ap.add_argument("--semilla-causas", type=int, default=0)
     ap.add_argument("--sobre-spy", action="store_true",
                     help="las redes aprenden a estar siempre sobre SPY (castigan solo los días bajo SPY)")
+    ap.add_argument("--tramos", default=None, help="entrenar solo estos tramos (ej. 1-5) y guardar sus predicciones")
+    ap.add_argument("--neuronas", type=int, default=32, help="neuronas por capa de la red (más = puede aprender más)")
     ap.add_argument("--red-decide", action="store_true",
                     help="una sola red decide todo cada día (acciones, pesos y cuánto en SPY), sin filtros ni reglas")
     ap.add_argument("--rebote-real", action="store_true",
@@ -1849,6 +1855,12 @@ def preparar(args):
     global REBOTE_REAL, RED_DECIDE
     REBOTE_REAL = getattr(args, "rebote_real", False)
     RED_DECIDE = getattr(args, "red_decide", False)
+    global NEURONAS
+    NEURONAS = getattr(args, "neuronas", 32)
+    global TRAMOS
+    if getattr(args, "tramos", None):
+        a_, b_ = args.tramos.split("-")
+        TRAMOS = (int(a_), int(b_))
     MADURAR = getattr(args, "madurar", False)
     MACRO = getattr(args, "macro", "no")
     FEED = getattr(args, "feed", "iex")
@@ -1923,7 +1935,7 @@ def entrenar_produccion(args, F, Y, tickers, fechas, salida="modelo_red.pt"):
         estados.append({k: v.clone() for k, v in net.state_dict().items()})
         print(f"  semilla {s_}: mejor época {ep}, pérdida val {vl:.4f}, {time.time() - t0:.0f}s", flush=True)
     torch.save({"estados": estados, "mu": mu, "sd": sd, "nf": F.shape[2], "H": H,
-                "horizontes": list(HORIZONTES), "n_precio": NF_PRECIO, "grupos": GRUPOS, "grafo": GRAFO, "alertas": ALERTAS, "sobre_spy": SOBRE_SPY,
+                "horizontes": list(HORIZONTES), "n_precio": NF_PRECIO, "grupos": GRUPOS, "grafo": GRAFO, "alertas": ALERTAS, "sobre_spy": SOBRE_SPY, "hid": NEURONAS,
                 "acciones": [tickers[i] for i in sel], "entrenado_hasta": str(fechas[t_fin].date()),
                 "creado": str(datetime.now(timezone.utc))}, salida)
     print(f"Modelo guardado en {salida} ({len(estados)} redes).")
@@ -1940,8 +1952,8 @@ def puntajes_red(ck, F, tickers, dias, h=21):
     hi = ck["horizontes"].index(h)
     acum = np.zeros((len(dias), len(idx)))
     for est in ck["estados"]:
-        net = crear_red_bloque(ck["nf"], ck["H"], n_precio=ck["n_precio"], grupos=ck["grupos"],
-                               grafo=ck.get("grafo", False))
+        net = crear_red_bloque(ck["nf"], ck["H"], hid=ck.get("hid", 32), n_precio=ck["n_precio"],
+                               grupos=ck["grupos"], grafo=ck.get("grafo", False))
         net.load_state_dict(est)
         net.eval()
         acum += predecir_bloque(net, Fn, np.asarray(dias))[:, :, hi]
@@ -2967,7 +2979,8 @@ def gestor_walk_forward(F, R, spyR, S, tr_list, gap, args, fechas, tickers, prec
                 for a_, b_ in tr_list:
                     Wd[a_:b_ + 1] = cuenta_red_decide(PRED_RED[1][a_:b_ + 1])
                 dvd = np.concatenate([np.arange(a_, b_ + 1) for a_, b_ in tr_list])
-                n_ef = 1 / np.maximum((Wd[dvd, :-1] ** 2).sum(1), 1e-9)
+                wa = Wd[dvd, :-1] / np.maximum(Wd[dvd, :-1].sum(1, keepdims=True), 1e-9)
+                n_ef = 1 / np.maximum((wa ** 2).sum(1), 1e-9)
                 print(f"\nLA RED DECIDE TODO: en promedio {Wd[dvd, -1].mean():.0%} en SPY (mín {Wd[dvd, -1].min():.0%}, "
                       f"máx {Wd[dvd, -1].max():.0%}); reparte en {n_ef.mean():.0f} acciones; "
                       f"cambia {np.abs(np.diff(Wd[dvd], axis=0)).sum(1).mean() / 2:.0%} de la cuenta por día")

@@ -1,20 +1,25 @@
 name: Validar la red que decide todo (repartida para caber en 6 horas)
 
 # Una sola red decide todo cada día (acciones, pesos y cuánto en SPY), sin filtros ni reglas.
-# Mira las 1.501 acciones, así que es pesada: cada red entrena en su propio trabajo, todos al mismo tiempo,
-# y después se juntan. Corrida 1 = redes 0 y 1; corrida 2 = redes 10 y 11 (para confirmar).
+# Cada red y cada grupo de tramos entrena en su propio trabajo, todos al mismo tiempo; después se juntan.
 on:
   workflow_dispatch:
     inputs:
       semillas:
-        description: 'Redes a entrenar, una por trabajo (JSON). [] = no entrenar, solo juntar'
+        description: 'Redes a entrenar (JSON). [] = no entrenar, solo juntar'
         default: '["1@0", "1@1", "1@10", "1@11"]'
+      tramos:
+        description: 'Cómo repartir los 14 tramos entre trabajos (JSON)'
+        default: '["1-5", "6-10", "11-14"]'
+      neuronas:
+        description: "Neuronas por capa (32 = como hoy)"
+        default: "64"
       epocas:
         description: "Máximo de épocas por red"
-        default: "60"
-      pares:
-        description: 'Qué predicciones se juntan en cada corrida (JSON de pares de nombres)'
-        default: '[["pred-1@0", "pred-1@1"], ["pred-1@10", "pred-1@11"]]'
+        default: "25"
+      corridas:
+        description: 'Qué redes se juntan en cada corrida (JSON)'
+        default: '[["1@0", "1@1"], ["1@10", "1@11"]]'
       desde_run:
         description: "Tomar las predicciones de otra corrida (su número); vacío = de esta"
         default: ""
@@ -26,6 +31,7 @@ jobs:
       fail-fast: false
       matrix:
         semilla: ${{ fromJSON(inputs.semillas) }}
+        tramos: ${{ fromJSON(inputs.tramos) }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
@@ -37,15 +43,15 @@ jobs:
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install alpaca-py pandas numpy requests lxml
-      - name: Entrenar una red (${{ matrix.semilla }})
+      - name: Entrenar la red ${{ matrix.semilla }}, tramos ${{ matrix.tramos }}
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
-        run: python -u validar_red.py --seeds ${{ matrix.semilla }} --sin-noticias --feed sip --years 10 --alertas --sobre-spy --red-decide --sin-gestor --epochs ${{ inputs.epocas }} --guardar-pred pred.npz 2>&1 | tail -n 60; exit ${PIPESTATUS[0]}
+        run: python -u validar_red.py --seeds ${{ matrix.semilla }} --sin-noticias --feed sip --years 10 --alertas --sobre-spy --red-decide --neuronas ${{ inputs.neuronas }} --sin-gestor --tramos ${{ matrix.tramos }} --epochs ${{ inputs.epocas }} --guardar-pred pred.npz 2>&1 | tail -n 40; exit ${PIPESTATUS[0]}
       - uses: actions/upload-artifact@v4
         with:
-          name: pred-${{ matrix.semilla }}
+          name: pred-${{ matrix.semilla }}-${{ matrix.tramos }}
           path: pred.npz
           retention-days: 7
 
@@ -55,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        par: ${{ fromJSON(inputs.pares) }}
+        corrida: ${{ fromJSON(inputs.corridas) }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
@@ -69,22 +75,23 @@ jobs:
           pip install alpaca-py pandas numpy requests lxml
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ matrix.par[0] }}
-          path: a
+          pattern: pred-*
+          path: p
           run-id: ${{ inputs.desde_run != '' && inputs.desde_run || github.run_id }}
           github-token: ${{ github.token }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: ${{ matrix.par[1] }}
-          path: b
-          run-id: ${{ inputs.desde_run != '' && inputs.desde_run || github.run_id }}
-          github-token: ${{ github.token }}
-      - name: Tabla (${{ matrix.par[0] }} + ${{ matrix.par[1] }})
+      - name: Tabla con las redes ${{ join(matrix.corrida, ' y ') }}
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
-        run: python -u validar_red.py --seeds 2 --sin-noticias --feed sip --years 10 --alertas --sobre-spy --red-decide --sumar-pred a/pred.npz,b/pred.npz 2>&1 | tee resultados.txt; exit ${PIPESTATUS[0]}
+        run: |
+          archivos=""
+          for s in ${{ join(matrix.corrida, ' ') }}; do
+            for f in p/pred-$s-*/pred.npz p/pred-$s/pred.npz; do [ -f "$f" ] && archivos="$archivos,$f"; done
+          done
+          archivos="${archivos#,}"
+          echo "Juntando: $archivos"
+          python -u validar_red.py --seeds 2 --sin-noticias --feed sip --years 10 --alertas --sobre-spy --red-decide --neuronas ${{ inputs.neuronas }} --sumar-pred "$archivos" 2>&1 | tee resultados.txt; exit ${PIPESTATUS[0]}
       - name: Mostrar resultado en el resumen
         if: always()
         run: |
