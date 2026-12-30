@@ -1388,7 +1388,7 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
     rng = np.random.default_rng(seed)
     p0 = tr_list[0][0]
     w1 = p0 - 3
-    w0 = max(LOOKBACK + 1, w1 - TRAIN_DAYS + 1)
+    w0 = LOOKBACK + 1                                             # infancia con TODA la historia anterior
     sel = np.where(FILTRO.any(axis=0))[0] if FILTRO is not None else np.arange(N)
     mu = F[w0:w1 + 1][:, sel].reshape(-1, nf).mean(axis=0)
     sd = F[w0:w1 + 1][:, sel].reshape(-1, nf).std(axis=0) + 1e-6
@@ -1404,6 +1404,14 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
     net.vivas[:, :min(nacen, NEURONAS)] = 1.0
     eventos, historia = [], []
     Rs = np.nan_to_num(R[:, sel]).astype(np.float32)
+    hs = list(HORIZONTES)[: Y.shape[2]]
+    Yh = np.nan_to_num(Y[:, sel, :]).astype(np.float32)          # lo que le ganó cada acción a SPY a 1..63 días
+    sp_pad = np.r_[np.nan_to_num(spyR), np.zeros(80)]
+    spyh = np.stack([np.array([np.prod(1 + sp_pad[t + 2:t + 2 + h]) - 1 for t in range(T)]) for h in hs],
+                    axis=1).astype(np.float32)                    # lo que hizo SPY en cada plazo
+    # hipocampo: memoria de análisis (cada decisión con lo que resultó) e importancia de cada recuerdo
+    mem_dias, mem_imp = [], []
+    k21 = hs.index(21) if 21 in hs else len(hs) - 1
     opt = torch.optim.Adam(list(net.parameters()) + [tengo_peso], lr=LR, weight_decay=1e-4)
     W = np.zeros((T, n + 1), dtype=np.float32)
     W[:, -1] = 1.0                                                # antes de nacer: todo en SPY
@@ -1420,24 +1428,38 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
             sal.append(w)
         return torch.stack(sal)
 
-    def aprender(d):
+    def aprender(d, hoy=None):
+        """Aprende de un bloque de días seguidos, en TODOS los plazos cuyo resultado ya se conoce hoy."""
         net.train()
+        hoy = T + 999 if hoy is None else hoy
         w_ant = torch.from_numpy(W[d[0] - 1])
         w = pesos(d, w_ant)
         giro = torch.cat([(w[:1] - w_ant).abs().sum(1), (w[1:] - w[:-1]).abs().sum(1)])
-        if objetivo == "rico":
-            # el mejor inversionista: crecer lo más posible sin quebrar (crecimiento compuesto = log del capital),
-            # castigando fuerte las caídas desde el máximo
+        costo = costo_bps * 1e-4 * giro
+        notas = []
+        for k, h in enumerate(hs):
+            vale = torch.from_numpy((d + h + 1) < hoy)
+            if not bool(vale.any()):
+                continue
+            yh = torch.from_numpy(Yh[d, :, k])
+            sh = torch.from_numpy(spyh[d, k])
+            if objetivo == "rico":
+                ret = (w[:, :-1] * (yh + sh[:, None])).sum(1) + w[:, -1] * sh - costo
+                notas.append(-(torch.log1p(ret.clamp(min=-0.9))[vale] / h).mean() * 100)
+            else:
+                pe = (w[:, :-1] * yh).sum(1) - costo
+                pe = pe[vale]
+                notas.append(-pe.mean() / (torch.relu(-pe).pow(2).mean().sqrt() + 1e-4))
+        if not notas:
+            return 0.0
+        loss = torch.stack(notas).mean()
+        if objetivo == "rico" and bool(((d + 2) < hoy).all()):
             ra = torch.from_numpy(Rs[d + 2])
             sp = torch.from_numpy(spyR[d + 2].astype(np.float32))
-            ret = (w[:, :-1] * ra).sum(1) + w[:, -1] * sp - costo_bps * 1e-4 * giro
+            ret = (w[:, :-1] * ra).sum(1) + w[:, -1] * sp - costo
             cap = torch.cumsum(torch.log1p(ret.clamp(min=-0.9)), 0)
             caida = torch.exp(cap) / torch.exp(torch.cummax(cap, 0).values) - 1
-            loss = -(torch.log1p(ret.clamp(min=-0.9)).mean() * 100) + 5.0 * (-caida).mean() * 100
-        else:
-            y = torch.from_numpy(Y1[d])
-            pe = (w[:, :-1] * y).sum(1) - costo_bps * 1e-4 * giro
-            loss = -pe.mean() / (torch.relu(-pe).pow(2).mean().sqrt() + 1e-4)
+            loss = loss + 5.0 * (-caida).mean() * 100                # las caídas fuertes se castigan
         opt.zero_grad(); loss.backward(); opt.step()
         return float(loss.detach())
 
@@ -1488,16 +1510,26 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
         net.eval()
         with torch.no_grad():
             W[t] = pesos(np.array([t]), torch.from_numpy(W[t - 1]))[0].numpy()
-        conocido = t - 2                                           # último día cuyo resultado ya se sabe
-        for k in range(pasos_dia):
-            if k == 0:
-                d = np.arange(conocido - bloque + 1, conocido + 1)  # lo más reciente: aciertos y errores
-            else:
-                i0 = rng.integers(w0, conocido - bloque + 1)        # repaso de un tiempo antiguo
-                d = np.arange(i0, i0 + bloque)
-            l_ = aprender(d)
-            if k == 0:
-                perdidas.append(l_)
+        conocido = t - 2                                           # último día con algún resultado conocido
+        # de día: aprende de lo reciente (en los plazos que ya se conocen)
+        perdidas.append(aprender(np.arange(conocido - bloque + 1, conocido + 1), hoy=t))
+        # el hipocampo guarda el recuerdo de hace 21 días, ya con su resultado: un acierto o un error grande
+        # (o un día de caída del mercado) es un recuerdo importante
+        dm = t - 23
+        if dm >= p0:
+            r21 = float((W[dm, :-1] * Yh[dm, :, k21]).sum())
+            imp = abs(r21) + (abs(float(spyh[dm, k21])) if spyh[dm, k21] < -0.05 else 0.0)
+            mem_dias.append(dm); mem_imp.append(imp + 1e-4)
+        # de noche (cada fin de semana): duerme y repasa: recuerdos importantes y otros al azar de toda la historia
+        if (t - p0) % 5 == 4:
+            for j in range(3 * pasos_dia):
+                if j % 2 == 0 and len(mem_dias) > 10:
+                    pr = np.array(mem_imp); pr = pr / pr.sum()
+                    c = mem_dias[int(rng.choice(len(mem_dias), p=pr))]
+                    i0 = int(np.clip(c - bloque // 2, w0 + 1, conocido - bloque))
+                else:
+                    i0 = int(rng.integers(w0 + 1, conocido - bloque + 1))
+                aprender(np.arange(i0, i0 + bloque), hoy=t)
         if (t - p0) % cada_noche == cada_noche - 1:
             noche(t)
         if (t - p0) % 250 == 0:
