@@ -49,6 +49,7 @@ jobs:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: python -u validar_red.py --seeds ${{ inputs.semillas }} --sin-noticias --feed sip --years 10 --alertas ${{ inputs.sobre_spy == 'si' && '--sobre-spy' || '' }} ${{ inputs.rebote_real == 'si' && '--rebote-real' || '' }} ${{ inputs.red_decide == 'si' && '--red-decide' || '' }} ${{ inputs.continua == 'si' && '--continua' || '' }} --macro ${{ inputs.macro }} --objetivo-continua ${{ inputs.objetivo_continua }} --neuronas ${{ inputs.neuronas }} 2>&1 | tee resultados.txt; exit ${PIPESTATUS[0]}
       - uses: actions/upload-artifact@v4
         if: always()

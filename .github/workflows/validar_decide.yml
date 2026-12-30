@@ -48,6 +48,7 @@ jobs:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: python -u validar_red.py --seeds ${{ matrix.semilla }} --sin-noticias --feed sip --years 10 --alertas --sobre-spy --red-decide --neuronas ${{ inputs.neuronas }} --sin-gestor --tramos ${{ matrix.tramos }} --epochs ${{ inputs.epocas }} --guardar-pred pred.npz 2>&1 | tail -n 40; exit ${PIPESTATUS[0]}
       - uses: actions/upload-artifact@v4
         with:
@@ -84,6 +85,7 @@ jobs:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: |
           archivos=""
           for s in ${{ join(matrix.corrida, ' ') }}; do
