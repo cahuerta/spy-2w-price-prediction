@@ -1598,10 +1598,12 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
     # LA JARDINERA: otra red que decide cada noche, en cada área, si podar, dejar igual o hacer crecer neuronas.
     # No tiene reglas: aprende de lo que pasó después de cada decisión (si la red le ganó más a SPY en los
     # 10 días siguientes que en los 10 anteriores, esa decisión se refuerza; si le fue peor, se evita).
-    CAMBIOS = [-4, -1, 0, 1, 4]                                   # lo que puede hacer en un área en una noche
+    # Revisa todas las áreas todos los días y decide ella sola, sin azar ni condiciones puestas a mano:
+    # si dejar igual le hace perder contra SPY, aprende a cambiar; si podar o crecer le sirve, lo repite.
+    CAMBIOS = [0, -1, -4, 1, 4]                                   # dejar igual, podar 1 o 4, crecer 1 o 4
     jard = torch.nn.Sequential(torch.nn.Linear(7, 24), torch.nn.Tanh(), torch.nn.Linear(24, len(CAMBIOS)))
     with torch.no_grad():
-        jard[2].bias.copy_(torch.tensor([-1.5, -1.0, 2.0, -1.0, -1.5]))  # nace prudente: casi siempre deja igual
+        jard[2].weight.zero_(); jard[2].bias.zero_()             # nace sin saber nada: no cambia hasta que aprende
     opt_j = torch.optim.Adam(jard.parameters(), lr=3e-3)
     pendientes, base_j, ultimo_cambio = [], 0.0, {}
     if estado is not None and "jardinera" in estado:
@@ -1636,8 +1638,7 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
             premio = (np.mean(despues) - np.mean(antes)) * 1e4      # en puntos básicos por día
             base_j = 0.95 * base_j + 0.05 * premio
             lp = torch.log_softmax(jard(torch.from_numpy(feats)), dim=1)
-            entropia = -(lp.exp() * lp).sum(1).mean()          # un poco de curiosidad para seguir probando
-            loss_j = -((premio - base_j) * lp[torch.arange(len(acc)), torch.from_numpy(acc)]).mean() - 0.01 * entropia
+            loss_j = -(premio * lp[torch.arange(len(acc)), torch.from_numpy(acc)]).mean()
             opt_j.zero_grad(); loss_j.backward(); opt_j.step()
         # 2) decide hoy, área por área
         st = net.ultimo_st
@@ -1657,7 +1658,7 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
             viv = np.where(net.vivas[a].numpy() > 0)[0]
             if act is not None and a < act.shape[0] and len(viv):
                 ia = actv(a, viv); m_ = float(ia.mean())
-                flojas = float((ia < 0.1 * (m_ + 1e-9)).mean())
+                flojas = 1.0 - float(ia.min() / (m_ + 1e-9))        # cuánto menos trabaja la neurona más floja
             else:
                 m_, flojas = 0.0, 0.0
             peso = float(g[a]) * (len(areas) - 1) if a < len(areas) - 1 else 1.0
@@ -1665,7 +1666,7 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
                           np.tanh((np.mean(rec) if rec else 0.0) * 1e3), min(1.0, (t - ultimo_cambio.get(a, t - 60)) / 60)])
         feats = np.array(feats, dtype=np.float32)
         with torch.no_grad():
-            acc = torch.distributions.Categorical(logits=jard(torch.from_numpy(feats))).sample().numpy()
+            acc = jard(torch.from_numpy(feats)).argmax(1).numpy()  # lo que ella cree mejor (sin azar)
         pendientes.append((t, feats, acc))
         with torch.no_grad():
             for a, k in enumerate(acc):
