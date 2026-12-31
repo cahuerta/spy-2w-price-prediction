@@ -79,6 +79,20 @@
   .linea:last-child { border-bottom: 0; }
   .explica { font-size: 14px; background: var(--surface-2); border-radius: 12px; padding: 12px; margin-bottom: 12px; }
 
+  /* red viva */
+  .rv-tres { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .rv-tres div { background: var(--surface-2); border-radius: 12px; padding: 10px 6px; text-align: center; }
+  .rv-tres .k { font-size: 12.5px; color: var(--text-2); }
+  .rv-tres .v { font-size: 22px; font-weight: 750; font-variant-numeric: tabular-nums; }
+  .evol { margin: 14px 0 4px; }
+  .evol .bar { position: relative; height: 16px; background: var(--surface-2); border-radius: 8px; overflow: hidden; }
+  .evol .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #f47230; border-radius: 8px; }
+  .evol .bar b { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 2px; background: #0e1c42; }
+  .evol .lbl { display: flex; justify-content: space-between; font-size: 13px; color: var(--text-2); margin-top: 4px; }
+  #cerebro svg { display: block; width: 100%; height: auto; }
+  .ev { display: grid; grid-template-columns: 22px 92px 1fr auto; gap: 6px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .ev:last-child { border-bottom: 0; }
+  @media (min-width: 1000px) { main { max-width: 1100px; } .rv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; } }
   /* historial */
   .seg { display: flex; background: var(--surface-2); border-radius: 10px; padding: 3px; margin: 0 0 12px; }
   .seg button { flex: 1; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 14px; padding: 7px 0; border-radius: 8px; }
@@ -128,6 +142,32 @@
     <div class="sub-v" id="meses"></div>
     <div class="sub-v" id="bit" hidden></div>
   </section>
+  <section class="vista" id="v-redviva" hidden>
+    <div class="rv-grid">
+      <div>
+        <h2>Las dos mitades contra el mercado</h2>
+        <div class="rv-tres">
+          <div><div class="k">Sistema actual</div><div class="v" id="rv-act">—</div></div>
+          <div><div class="k">Red viva</div><div class="v" id="rv-red">—</div></div>
+          <div><div class="k">Mercado (SPY)</div><div class="v" id="rv-spy">—</div></div>
+        </div>
+        <div class="aviso" id="rv-desde"></div>
+        <div class="evol">
+          <h2>Evolución general</h2>
+          <div class="bar"><i id="rv-barra"></i><b></b></div>
+          <div class="lbl"><span>0%</span><span id="rv-ac">—</span><span>100%</span></div>
+          <div class="aviso">Días que le ganó a SPY en sus últimos 20 días (la raya del medio es 50%).</div>
+        </div>
+        <h2>Crecimientos y podas</h2>
+        <div id="rv-ev" class="sub"></div>
+      </div>
+      <div>
+        <h2>Su cerebro: <span id="rv-tot">—</span> neuronas</h2>
+        <div id="cerebro"></div>
+        <div class="aviso">Cada círculo es un área; el número son sus neuronas vivas. Más naranja = la red la usa más.</div>
+      </div>
+    </div>
+  </section>
 </main>
 
 <nav class="tabs">
@@ -135,6 +175,7 @@
   <button data-v="acciones"><span class="ic">💼</span>Acciones</button>
   <button data-v="carteras"><span class="ic">🗂️</span>Carteras</button>
   <button data-v="historial"><span class="ic">🗓️</span>Historial</button>
+  <button data-v="redviva"><span class="ic">🧠</span>Red viva</button>
 </nav>
 
 <script>
@@ -163,6 +204,66 @@ document.querySelectorAll(".seg").forEach(g => g.querySelectorAll("button").forE
   g.parentElement.querySelectorAll(".sub-v").forEach(x => x.hidden = x.id !== b.dataset.sub);
 }));
 try { const p = localStorage.getItem("pestana"); if (p && $("v-" + p)) abrir(p); } catch (e) {}
+
+// ---------------- red viva ----------------
+const LUGAR = {   // dónde va cada área en el dibujo del cerebro (vista lateral, la frente a la izquierda)
+  "Decisión": [0.20, 0.36], "Soros/Dalio (precio y mercado)": [0.80, 0.42], "Buffett/Munger": [0.42, 0.22],
+  "Graham": [0.60, 0.20], "Lynch": [0.34, 0.50], "Kiyosaki": [0.56, 0.42], "Musk": [0.74, 0.24],
+  "Eventos": [0.46, 0.66], "Alertas (Munger invertido)": [0.30, 0.68], "Sociedad y economía": [0.64, 0.66]
+};
+function pintarRed(R, D) {
+  const C = R.curva || [];
+  const desde = (D && D.red_viva_desde) || null;
+  const tramo = desde ? C.filter(x => x.fecha >= desde) : C.filter(x => x.fecha > (R.nacio || ""));
+  const acum = k => (tramo.reduce((a, x) => a * (1 + x[k]), 1) - 1) * 100;
+  const rRed = tramo.length ? acum("red") : null, rSpy = tramo.length ? acum("spy") : null;
+  let rAct = null;
+  if (D && D.historia && tramo.length) {               // la mitad actual = cuenta menos la mitad de la red
+    const H = D.historia.filter(h => h.f >= tramo[0].fecha);
+    if (H.length > 1) {
+      const rc = H[H.length - 1].cuenta / H[0].cuenta - 1;
+      rAct = desde ? ((rc - 0.5 * rRed / 100) / 0.5) * 100 : rc * 100;
+    }
+  }
+  [["rv-act", rAct], ["rv-red", rRed], ["rv-spy", rSpy]].forEach(([id, v]) => { $(id).textContent = pct(v); $(id).className = "v " + cls(v - (rSpy || 0)); });
+  $("rv-spy").className = "v";
+  $("rv-desde").textContent = tramo.length ? `Desde el ${fdia(tramo[0].fecha)} (${tramo.length} días).` +
+    (desde ? "" : " La red viva todavía no maneja dinero: es lo que habría ganado.") : "La red viva todavía no empieza.";
+  const u = C.slice(-20), ac = u.length ? u.filter(x => x.red > x.spy).length / u.length * 100 : null;
+  $("rv-barra").style.width = (ac || 0) + "%";
+  $("rv-ac").textContent = ac == null ? "—" : Math.round(ac) + "% de aciertos";
+  const ult = (R.historia || [])[R.historia.length - 1] || { neuronas: {}, peso: {} };
+  const areas = R.areas || Object.keys(ult.neuronas || {}), MAX = R.maximo || 64;
+  $("rv-tot").textContent = Object.values(ult.neuronas || {}).reduce((a, b) => a + b, 0);
+  const pmax = Math.max(0.0001, ...Object.values(ult.peso || {}));
+  let svg = `<svg viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
+    <ellipse cx="300" cy="245" rx="52" ry="30" fill="#e3e6ef" stroke="#0e1c42" stroke-width="3"/>
+    <path d="M40 160 C30 90 90 30 170 30 C220 10 330 25 360 90 C385 140 375 200 330 215 C300 250 240 255 200 240
+      C160 260 100 255 80 225 C55 215 45 195 40 160 Z" fill="#eef0f6" stroke="#0e1c42" stroke-width="3"/>
+    <path d="M190 34 C180 90 170 140 160 190" stroke="#0e1c4255" stroke-width="3" fill="none"/>
+    <path d="M90 200 C150 170 220 165 280 140" stroke="#0e1c4255" stroke-width="3" fill="none"/>`;
+  let libre = 0;
+  areas.forEach(a => {
+    const [x, y] = LUGAR[a] || [0.2 + 0.15 * (libre++ % 4), 0.85];
+    const n = (ult.neuronas || {})[a] || 0, p = (ult.peso || {})[a];
+    const r = 13 + 15 * Math.sqrt(n / MAX);
+    const fuerza = a === "Decisión" ? 1 : (p || 0) / pmax;
+    const col = `rgb(${Math.round(14 + (244 - 14) * fuerza)},${Math.round(28 + (114 - 28) * fuerza)},${Math.round(66 + (48 - 66) * fuerza)})`;
+    const nom = a.replace(" (precio y mercado)", "").replace(" (Munger invertido)", "").replace("Sociedad y economía", "Fed y economía");
+    svg += `<circle cx="${x * 400}" cy="${y * 300}" r="${r}" fill="${col}"/>
+      <text x="${x * 400}" y="${y * 300 + 5}" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">${n}</text>
+      <text x="${x * 400}" y="${y * 300 + r + 13}" text-anchor="middle" font-size="11" fill="currentColor">${nom}</text>`;
+  });
+  $("cerebro").innerHTML = svg + "</svg>";
+  const E = (R.eventos || []).slice(-25).reverse();
+  $("rv-ev").innerHTML = E.length ? E.map(e => `<div class="ev"><span>${e.tipo === "crece" ? "🌱" : "✂️"}</span>
+    <span>${fdia(e.fecha)}</span><span>${e.area}</span><b class="${e.tipo === "crece" ? "gana" : ""}">${e.tipo === "crece" ? "+" : "−"}${e.n}</b></div>`).join("")
+    : "Todavía no hay crecimientos ni podas.";
+}
+Promise.all([fetch("red_viva.json?t=" + Date.now()).then(r => r.json()),
+             fetch("datos.json?t=" + Date.now()).then(r => r.json()).catch(() => null)])
+  .then(([R, D]) => pintarRed(R, D))
+  .catch(() => { $("rv-desde").textContent = "La red viva todavía no nace."; });
 
 fetch("datos.json?t=" + Date.now()).then(r => r.json()).then(pintar).catch(() => {
   $("sub").textContent = "Todavía no hay datos: aparecen después de la primera corrida del paper trading.";
