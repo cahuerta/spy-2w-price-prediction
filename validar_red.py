@@ -90,6 +90,7 @@ TRAMOS = None               # (desde, hasta): entrenar solo esos tramos, para re
 OBJ_CONTINUA = "rico"       # objetivo de la red continua: "rico" (el mejor inversionista) o "spy" (ganarle a diario)
 HISTORICO = False           # sumar las que salieron del S&P 500 (quebraron, fueron compradas o bajaron) (--historico)
 DISPONIBLE = None           # [días, acciones] la acción existía ese día (tenía precio propio)
+ESTADO_RED = None           # estado de la red continua al terminar (para que siga viviendo al día siguiente)
 CONTINUA = False            # una sola red que nace una vez y aprende día a día (--continua)
 NEURONAS = 32               # tamaño de la red (neuronas por capa); --neuronas para darle más
 RED_DECIDE = False          # una sola red decide todo cada día: qué acciones, cuánto en cada una y cuánto en SPY;
@@ -1428,7 +1429,7 @@ def cuenta_red_decide(S1):
 
 def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, costo_bps=5.0, epocas_infancia=15,
                       objetivo="rico", nacen=16, cada_noche=1, ventana=10, max_poda=1, min_vivas=4,
-                      archivo="red_continua.json", fechas=None):
+                      archivo="red_continua.json", fechas=None, estado=None, tickers=None):
     """UNA red que nace una sola vez y aprende día a día, como un niño:
     - Infancia: aprende con los 2 años anteriores al primer día de prueba.
     - Después, cada día: decide su cuenta (qué acciones de la lista de entrada, cuánto en cada una y cuánto
@@ -1444,8 +1445,11 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
     w1 = p0 - 3
     w0 = LOOKBACK + 1                                             # infancia con TODA la historia anterior
     sel = np.where(FILTRO.any(axis=0))[0] if FILTRO is not None else np.arange(N)
-    mu = F[w0:w1 + 1][:, sel].reshape(-1, nf).mean(axis=0)
-    sd = F[w0:w1 + 1][:, sel].reshape(-1, nf).std(axis=0) + 1e-6
+    if estado is not None:                                        # la red ya vive: misma escala de siempre
+        mu, sd = estado["mu"], estado["sd"]
+    else:
+        mu = F[w0:w1 + 1][:, sel].reshape(-1, nf).mean(axis=0)
+        sd = F[w0:w1 + 1][:, sel].reshape(-1, nf).std(axis=0) + 1e-6
     Fs = np.clip((F[:, sel] - mu) / sd, -5, 5).astype(np.float32)
     Y1 = np.nan_to_num(Y[:, sel, 0]).astype(np.float32)          # lo que le ganó cada acción a SPY al día siguiente
     M = (FILTRO[:, sel] if FILTRO is not None else np.ones((T, len(sel)), bool))
@@ -1469,6 +1473,30 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
     opt = torch.optim.Adam(list(net.parameters()) + [tengo_peso], lr=LR, weight_decay=1e-4)
     W = np.zeros((T, n + 1), dtype=np.float32)
     W[:, -1] = 1.0                                                # antes de nacer: todo en SPY
+    fe = pd.DatetimeIndex(fechas) if fechas is not None else None
+    perdidas, ultima_nota = [], None
+    if estado is not None:
+        # sigue viviendo donde quedó: su red, sus neuronas vivas, su memoria y lo que tenía en la cuenta
+        net.load_state_dict(estado["red"])
+        net.vivas = estado["vivas"].clone()
+        with torch.no_grad():
+            tengo_peso.copy_(estado["tengo"])
+        try:
+            opt.load_state_dict(estado["opt"])
+        except Exception:  # noqa: BLE001
+            pass
+        eventos, historia = estado["eventos"], estado["historia"]
+        perdidas, ultima_nota = list(estado.get("perdidas", [])), None
+        pos_f = {d: i for i, d in enumerate(fe)}
+        for d_, imp_ in zip(estado["mem_fechas"], estado["mem_imp"]):
+            if d_ in pos_f:
+                mem_dias.append(pos_f[d_]); mem_imp.append(imp_)
+        Wg = estado["W"]
+        cols = [tickers[i] for i in sel] + ["SPY"]
+        Wg = Wg.reindex(index=fe, columns=cols).fillna(0.0)
+        hay = Wg.sum(axis=1).values > 0.5
+        W[hay] = Wg.values[hay]
+        p0 = int(np.searchsorted(fe, pd.Timestamp(estado["ultimo"]), side="right"))
 
     def pesos(d, w_ant):
         """Cuenta de cada día del bloque d (seguidos), decidiendo uno tras otro con lo que tenía."""
@@ -1517,16 +1545,15 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
         opt.zero_grad(); loss.backward(); opt.step()
         return float(loss.detach())
 
-    # infancia
+    # infancia (solo al nacer)
     t0 = time.time()
-    for ep in range(epocas_infancia):
+    for ep in range(epocas_infancia if estado is None else 0):
         for i0 in rng.permutation(np.arange(w0, w1 - 2 - bloque))[: (w1 - w0) // bloque]:
             aprender(np.arange(i0, i0 + bloque))
-    print(f"  red continua: infancia lista ({epocas_infancia} repasos de {w1 - w0} días, {time.time() - t0:.0f}s)", flush=True)
+    print(f"  red continua: {'sigue viva' if estado is not None else 'infancia lista'} ({epocas_infancia if estado is None else 0} repasos de {w1 - w0} días, {time.time() - t0:.0f}s)", flush=True)
     # vida: decide cada día y aprende de lo que ya pasó
     fin = tr_list[-1][1]
     t0 = time.time()
-    perdidas, ultima_nota = [], None
 
     def noche(t):
         """Cada ~3 meses, de noche: poda las neuronas que casi no trabajan y, si dejó de mejorar,
@@ -1602,6 +1629,15 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
               f"{len([e for e in eventos if e['tipo'] == 'poda'])} podas; neuronas al final: {historia[-1]['neuronas']}")
     except Exception as ex:
         print("  no pude guardar el esquema de la red:", ex)
+    global ESTADO_RED
+    if fe is not None and tickers is not None:
+        a_ = max(0, fin - 400)
+        ESTADO_RED = {"red": net.state_dict(), "vivas": net.vivas.clone(), "tengo": tengo_peso.detach().clone(),
+                      "opt": opt.state_dict(), "mu": mu, "sd": sd, "eventos": eventos, "historia": historia,
+                      "mem_fechas": [fe[d] for d in mem_dias], "mem_imp": list(mem_imp), "perdidas": perdidas[-100:],
+                      "W": pd.DataFrame(W[a_:fin + 1], index=fe[a_:fin + 1],
+                                        columns=[tickers[i] for i in sel] + ["SPY"]),
+                      "ultimo": fe[fin], "areas": areas, "nf": nf, "objetivo": objetivo}
     Wf = np.zeros((T, N + 1), dtype=np.float32)
     Wf[:, sel] = W[:, :-1]
     Wf[:, -1] = W[:, -1]

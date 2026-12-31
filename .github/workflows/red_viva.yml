@@ -1,0 +1,58 @@
+name: Red viva (la red continua con su propia cuenta)
+
+# La red que aprende cada día. NO corre sola todavía (sin horario): se activa cuando la prueba dé resultado.
+# - modo "nacer": aprende con toda la historia y guarda su estado (rama 'red-viva').
+# - modo "dia": sigue viviendo donde quedó: aprende de lo nuevo, duerme, crece/poda y decide la cuenta de hoy.
+# Solo manda órdenes con operar = si y con las llaves de SU cuenta de práctica (ALPACA2_API_KEY / ALPACA2_SECRET_KEY).
+on:
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "nacer (la primera vez) o dia"
+        default: "dia"
+      operar:
+        description: "Mandar órdenes a su cuenta propia (si/no)"
+        default: "no"
+
+jobs:
+  vivir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install alpaca-py pandas numpy requests lxml
+      - name: Traer su estado (rama 'red-viva')
+        run: |
+          git fetch -q origin red-viva:refs/remotes/origin/red-viva && git show origin/red-viva:red_viva.pt > red_viva.pt && echo "Estado descargado" || echo "Todavía no ha nacido"
+      - name: Vivir un día
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          ALPACA2_API_KEY: ${{ secrets.ALPACA2_API_KEY }}
+          ALPACA2_SECRET_KEY: ${{ secrets.ALPACA2_SECRET_KEY }}
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: python -u red_viva.py ${{ inputs.modo == 'nacer' && '--nacer' || '' }} ${{ inputs.operar == 'si' && '--operar' || '' }} 2>&1 | tee salida.txt; exit ${PIPESTATUS[0]}
+      - name: Guardar su estado (rama 'red-viva')
+        if: success()
+        run: |
+          mkdir -p /tmp/rv && cp red_viva.pt red_viva.json /tmp/rv/
+          git config user.name "red-viva"
+          git config user.email "red-viva@users.noreply.github.com"
+          git checkout -q --orphan red-viva-nueva
+          git rm -rq --cached . && rm -rf ./* && cp /tmp/rv/* .
+          git add red_viva.pt red_viva.json
+          git commit -q -m "Red viva $(date -u +%F' '%H:%M) UTC"
+          git push -q -f origin HEAD:red-viva
+      - name: Mostrar resultado en el resumen
+        if: always()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 80 salida.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
