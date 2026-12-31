@@ -117,6 +117,30 @@
   .tabs .ic { font-size: 20px; filter: grayscale(1); opacity: .6; }
   .tabs button.on { color: var(--s1); font-weight: 600; }
   .tabs button.on .ic { filter: none; opacity: 1; }
+  /* tres pantallas, cada una cabe entera: sin scroll */
+  main { padding: 10px 14px 0; }
+  .vista { height: calc(100dvh - 60px - 64px - 26px); display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+  .vista[hidden] { display: none; }
+  .toca { cursor: pointer; }
+  #v-resumen .veredicto { padding: 10px; } #v-resumen .veredicto .g { font-size: 20px; } #v-resumen .veredicto .m { font-size: 24px; }
+  #v-resumen .rv-tres .v { font-size: 19px; }
+  #graf { flex: 1; min-height: 0; margin: 0; } #graf svg { height: 100%; }
+  .rv-cab { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  #cerebro { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  #cerebro svg { max-height: 100%; width: auto !important; max-width: 100%; }
+  .evol { margin: 0; } .evol .lbl { margin: 0 0 4px; }
+  #esquema { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; }
+  .nodo { background: var(--surface-2); border: 2px solid #14213d22; border-radius: 12px; padding: 8px 10px; text-align: center; cursor: pointer; }
+  .nodo b { display: block; font-size: 15px; color: #14213d; } .nodo span { font-size: 13px; color: var(--text-2); }
+  .nodo.n { background: #14213d; } .nodo.n b, .nodo.n span { color: #fff; }
+  .nodo.o { background: #f47230; border-color: #f47230; } .nodo.o b, .nodo.o span { color: #fff; }
+  .flecha { text-align: center; color: #f47230; font-size: 16px; line-height: 1; }
+  .dos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #hoja { position: fixed; inset: 0; z-index: 20; }
+  #hoja .fondo { position: absolute; inset: 0; background: #0008; }
+  #hoja .caja { position: absolute; left: 0; right: 0; bottom: 0; max-height: 80dvh; overflow: auto; background: var(--surface);
+    border-radius: 18px 18px 0 0; padding: 8px 16px 24px; max-width: 700px; margin: auto; }
+  #hoja .asa { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 4px auto 6px; }
 </style>
 </head>
 <body>
@@ -126,69 +150,47 @@
 </header>
 <main>
   <section class="vista" id="v-resumen">
-    <div id="ver"></div>
-    <div id="mitades">
-      <h2>Las dos mitades contra el mercado</h2>
-      <div class="rv-tres">
-        <div><div class="k">Sistema actual</div><div class="v" id="m-act">—</div></div>
-        <div><div class="k">Red viva</div><div class="v" id="m-red">—</div></div>
-        <div><div class="k">Mercado (SPY)</div><div class="v" id="m-spy">—</div></div>
-      </div>
-      <div class="aviso" id="m-desde"></div>
+    <div id="ver" class="toca"></div>
+    <div class="rv-tres" id="mitades">
+      <div class="toca" data-hoja="h-act"><div class="k">Sistema actual</div><div class="v" id="m-act">—</div></div>
+      <div class="toca" data-hoja="h-red"><div class="k">Red viva</div><div class="v" id="m-red">—</div></div>
+      <div class="toca" data-hoja="h-spy"><div class="k">Mercado (SPY)</div><div class="v" id="m-spy">—</div></div>
     </div>
-    <h2>Mi cuenta vs el mercado (desde el inicio)</h2>
-    <div class="leyenda"><span><i style="background:var(--s1)"></i>Mi cuenta</span><span id="ley-red"><i style="background:#f47230"></i>Red viva</span><span><i style="background:var(--text-2)"></i>El mercado (SPY)</span></div>
-    <div class="sub" style="margin-bottom:6px">Verde entre las líneas: le voy ganando. Rojo: voy perdiendo. Toca el gráfico para ver cada día.</div>
+    <div class="leyenda"><span><i style="background:var(--s1)"></i>Mi cuenta</span><span id="ley-red"><i style="background:#f47230"></i>Red viva</span><span><i style="background:var(--text-2)"></i>SPY</span></div>
     <div id="graf"><div id="tip"></div></div>
-    <details id="detalle"><summary>Ver detalle</summary><div class="filas" id="filas"></div></details>
   </section>
 
-  <section class="vista" id="v-acciones" hidden>
-    <div class="seg"><button data-sub="pos" class="on">Tengo hoy</button><button data-sub="cerr">Vendidas</button></div>
-    <div class="sub-v" id="pos"></div>
-    <div class="sub-v" id="cerr" hidden></div>
+  <section class="vista" id="v-sistema" hidden>
+    <div id="esquema"></div>
   </section>
 
-  <section class="vista" id="v-carteras" hidden>
-    <div id="carts"></div>
-  </section>
-
-  <section class="vista" id="v-historial" hidden>
-    <div class="seg"><button data-sub="meses" class="on">Por mes</button><button data-sub="bit">Qué hizo cada día</button></div>
-    <div class="sub-v" id="meses"></div>
-    <div class="sub-v" id="bit" hidden></div>
-  </section>
   <section class="vista" id="v-redviva" hidden>
-    <div class="aviso" id="rv-desde" style="margin-top:0"></div>
-    <div class="rv-grid">
-      <div>
-        <h2>Su cerebro: <span id="rv-tot">—</span> neuronas</h2>
-        <div id="cerebro"></div>
-        <div class="leyenda-c"><span><i style="background:#14213d"></i>área</span><span><i style="background:#f47230"></i>creció esta semana</span><span><i style="background:#9a9ca4"></i>podó esta semana</span></div>
-        <div class="aviso">Cada área es una forma de pensar (los grandes inversores, el precio, la Fed y la economía, los eventos, las alertas). Las líneas naranjas son su conexión con la Decisión: más gruesa = esa área pesa más en lo que compra.</div>
-        <div class="evol">
-          <h2>Evolución general</h2>
-          <div class="bar"><i id="rv-barra"></i><b></b></div>
-          <div class="lbl"><span>0%</span><span id="rv-ac">—</span><span>100%</span></div>
-          <div class="aviso">Días que le ganó a SPY en sus últimos 20 días. La raya del medio es 50%: a la derecha va aprendiendo.</div>
-        </div>
-      </div>
-      <div>
-        <h2>Cuánto va creciendo cada área</h2>
-        <div id="rv-areas"></div>
-        <h2>Momentos de crecimiento y poda</h2>
-        <div id="rv-linea"></div>
-        <div id="rv-ev" class="sub"></div>
-      </div>
+    <div class="rv-cab"><b>Su cerebro: <span id="rv-tot">—</span> neuronas</b><span class="sub" id="rv-desde"></span></div>
+    <div id="cerebro"></div>
+    <div class="leyenda-c"><span><i style="background:#14213d"></i>área</span><span><i style="background:#f47230"></i>creció</span><span><i style="background:#9a9ca4"></i>podó</span><span class="toca" data-hoja="h-areas" style="color:#f47230;font-weight:600">ver todas ›</span></div>
+    <div class="evol toca" data-hoja="h-evol">
+      <div class="lbl"><b>Evolución general</b><span id="rv-ac">—</span></div>
+      <div class="bar"><i id="rv-barra"></i><b></b></div>
     </div>
+    <div id="rv-linea" class="toca" data-hoja="h-eventos"></div>
   </section>
 </main>
 
+<!-- lo que se ve al tocar -->
+<div id="ocultos" hidden>
+  <div id="h-cuenta"><div class="filas" id="filas"></div></div>
+  <div id="h-act"></div><div id="h-red"></div><div id="h-spy"></div><div id="h-evol"></div>
+  <div id="h-eventos"><div id="rv-ev" class="sub"></div></div>
+  <div id="h-areas"><div id="rv-areas"></div></div>
+  <div id="h-acciones"><div id="pos"></div><h2>Vendidas</h2><div id="cerr"></div></div>
+  <div id="h-carteras"><div id="carts"></div></div>
+  <div id="h-historial"><h2>Por mes</h2><div id="meses"></div><h2>Qué hizo cada día</h2><div id="bit"></div></div>
+</div>
+<div id="hoja" hidden><div class="fondo"></div><div class="caja"><div class="asa"></div><h2 id="hoja-t"></h2><div id="hoja-c"></div></div></div>
+
 <nav class="tabs">
   <button data-v="resumen" class="on"><span class="ic">📈</span>Resumen</button>
-  <button data-v="acciones"><span class="ic">💼</span>Acciones</button>
-  <button data-v="carteras"><span class="ic">🗂️</span>Carteras</button>
-  <button data-v="historial"><span class="ic">🗓️</span>Historial</button>
+  <button data-v="sistema"><span class="ic">⚙️</span>Sistema actual</button>
   <button data-v="redviva"><span class="ic">🧠</span>Red viva</button>
 </nav>
 
@@ -240,15 +242,27 @@ function pintarRed(R, D) {
       rAct = desde ? ((rc - 0.5 * rRed / 100) / 0.5) * 100 : rc * 100;
     }
   }
-  [["m-act", rAct], ["m-red", rRed], ["m-spy", rSpy]].forEach(([id, v]) => {
-    $(id).textContent = pct(v); $(id).className = "v " + cls(v - (rSpy || 0)); });
-  $("m-spy").className = "v";
-  if (tramo.length) { $("mitades").hidden = false; $("ley-red").hidden = false; if (window._H) grafico(window._H); }
-  $("m-desde").textContent = $("rv-desde").textContent = tramo.length ? `Desde el ${fdia(tramo[0].fecha)} (${tramo.length} días).` +
-    (desde ? "" : " La red viva todavía no maneja dinero: es lo que habría ganado.") : "La red viva todavía no empieza.";
+  window._RVnacida = tramo.length > 0;
+  if (tramo.length) {
+    [["m-act", rAct], ["m-red", rRed], ["m-spy", rSpy]].forEach(([id, v]) => {
+      $(id).textContent = pct(v); $(id).className = "v " + cls(v - (rSpy || 0)); });
+    $("m-spy").className = "v";
+    if (window._H) grafico(window._H);
+  }
+  const txt = tramo.length ? `Desde el ${fdia(tramo[0].fecha)} (${tramo.length} días).` +
+    (desde ? "" : " Todavía no maneja dinero: es lo que habría ganado.") : "";
+  $("rv-desde").textContent = tramo.length ? `desde el ${fcorta(tramo[0].fecha)}` : "";
+  $("h-red").innerHTML = `<div class="explica">La red viva maneja la mitad de la cuenta. Aprende sola cada día y nunca parte de cero:
+    nace aprendiendo con 10 años de historia y desde ahí suma lo de cada día, crece donde le falta y poda lo que no sirve.</div>` +
+    (tramo.length ? `<div class="filas"><div><span>Su mitad</span><b class="${cls(rRed - rSpy)}">${pct(rRed)}</b></div>
+      <div><span>SPY en el mismo tiempo</span><b>${pct(rSpy)}</b></div><div><span>Diferencia</span><b class="${cls(rRed - rSpy)}">${pct(rRed - rSpy)}</b></div></div>
+      <div class="aviso">${txt}</div>` : `<div class="aviso">Todavía no nace.</div>`);
   const u = C.slice(-20), ac = u.length ? u.filter(x => x.red > x.spy).length / u.length * 100 : null;
   $("rv-barra").style.width = (ac || 0) + "%";
-  $("rv-ac").textContent = ac == null ? "—" : Math.round(ac) + "% de aciertos";
+  $("rv-ac").textContent = ac == null ? "—" : Math.round(ac) + "% de días sobre SPY";
+  $("h-evol").innerHTML = `<div class="explica">La barra es cuántos de sus últimos 20 días le ganó a SPY. La raya del medio es 50%:
+    si la barra pasa la raya, va aprendiendo.</div>` + (u.length ? `<div class="filas">${u.slice().reverse().map(x =>
+    `<div><span>${fdia(x.fecha)}</span><b class="${cls(x.red - x.spy)}">${x.red > x.spy ? "le ganó" : "perdió"} · ${pct((x.red - x.spy) * 100)}</b></div>`).join("")}</div>` : "");
   const Hs = R.historia || [], ult = Hs[Hs.length - 1] || { neuronas: {}, peso: {} };
   const areas = R.areas || Object.keys(ult.neuronas || {});
   const E = R.eventos || [];
@@ -260,6 +274,15 @@ function pintarRed(R, D) {
   PESO = ult.peso || {};
   $("cerebro").innerHTML = dibujoCerebro(areas, ult.neuronas || {}, reciente);
   // cada área: sus neuronas en el tiempo, con las marcas de crecimiento y poda
+  window._AREA = {};
+  areas.forEach(a => {
+    const serie = Hs.map(h => (h.neuronas || {})[a] || 0), ev = E.filter(e => e.area === a);
+    window._AREA[a] = `<div class="filas"><div><span>Neuronas hoy</span><b>${Hs.length ? serie[serie.length - 1] : "—"}</b></div>
+      <div><span>Cuánto pesa en la decisión</span><b>${PESO[a] == null ? "—" : Math.round(PESO[a] * 100) + "%"}</b></div></div>
+      <h2>Sus neuronas en el tiempo</h2>${miniArea(serie, Hs.map(h => h.fecha), ev)}
+      <h2>Crecimientos y podas</h2>${ev.length ? ev.slice().reverse().map(e => `<div class="ev"><span>${e.tipo === "poda" ? "✂️" : "🌱"}</span>
+      <span>${fdia(e.fecha)}</span><span></span><b class="${e.tipo === "poda" ? "" : "gana"}">${e.tipo === "poda" ? "−" : "+"}${e.n}</b></div>`).join("") : `<div class="sub">Todavía ninguno.</div>`}`;
+  });
   $("rv-areas").innerHTML = areas.map(a => {
     const serie = Hs.map(h => (h.neuronas || {})[a] || 0), n = serie[serie.length - 1] || 0;
     const cr = E.filter(e => e.area === a && e.tipo !== "poda").reduce((s, e) => s + e.n, 0);
@@ -268,7 +291,7 @@ function pintarRed(R, D) {
       ${miniArea(serie, Hs.map(h => h.fecha), E.filter(e => e.area === a))}<div class="n">${Hs.length ? n : "—"}</div></div>`;
   }).join("");
   $("rv-linea").innerHTML = lineaEventos(Hs, E);
-  const U = E.slice(-10).reverse();
+  const U = E.slice(-200).reverse();
   $("rv-ev").innerHTML = U.length ? U.map(e => `<div class="ev"><span>${e.tipo === "poda" ? "✂️" : "🌱"}</span>
     <span>${fdia(e.fecha)}</span><span>${corto(e.area)}</span><b class="${e.tipo === "poda" ? "" : "gana"}">${e.tipo === "poda" ? "−" : "+"}${e.n}</b></div>`).join("")
     : "Todavía no hay crecimientos ni podas.";
@@ -308,8 +331,8 @@ function dibujoCerebro(areas, N, rec) {   // el mismo dibujo del cerebro artific
     if (rec[a]) s += `<circle cx="${x * W}" cy="${y * H}" r="${r + 5}" fill="none" stroke="${c}" stroke-width="2.5" opacity=".55">
       <animate attributeName="r" values="${r + 2};${r + 12};${r + 2}" dur="2.4s" repeatCount="indefinite"/>
       <animate attributeName="opacity" values=".7;0;.7" dur="2.4s" repeatCount="indefinite"/></circle>`;
-    s += `<circle cx="${x * W}" cy="${y * H}" r="${r}" fill="${c}"/>
-      <text x="${x * W}" y="${y * H + 5}" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">${n || ""}</text>
+    s += `<circle data-area="${a}" cx="${x * W}" cy="${y * H}" r="${r + 6}" fill="transparent"/><circle cx="${x * W}" cy="${y * H}" r="${r}" fill="${c}" pointer-events="none"/>
+      <text pointer-events="none" x="${x * W}" y="${y * H + 5}" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">${n || ""}</text>
       <text x="${x * W}" y="${y * H + r + 13}" text-anchor="middle" font-size="11.5" font-weight="600" fill="${az}"
         stroke="#ffffff" stroke-width="4" paint-order="stroke">${corto(a)}</text>`;
   });
@@ -344,10 +367,8 @@ Promise.all([fetch("red_viva.json?t=" + Date.now()).then(r => r.json()),
     // todavía no nace: se ve su arquitectura, sin números (al nacer aprende con toda la historia, no parte de cero)
     pintarRed({ areas: Object.keys(LUGAR), eventos: [], curva: [], historia: [] }, null);
     $("rv-tot").textContent = "—";
-    $("rv-desde").textContent = "";
-    $("m-desde").textContent =
-      "La red viva todavía no nace. Al nacer aprende con 10 años de historia y desde ahí suma lo de cada día: nunca parte de cero.";
-    $("rv-ev").textContent = "";
+    $("rv-desde").textContent = "todavía no nace";
+    $("rv-ev").textContent = "Todavía no hay crecimientos ni podas.";
   });
 
 fetch("datos.json?t=" + Date.now()).then(r => r.json()).then(pintar).catch(() => {
@@ -364,16 +385,20 @@ function pintar(D) {
   // --- resumen ---
   const yo = Math.abs(gan) < 1 ? "igual" : gan > 0 ? "bien" : "mal";
   $("ver").innerHTML = `<div class="veredicto ${yo}">
-      <div class="t">Desde el ${fcorta(D.inicio)}</div>
-      <div class="g ${cls(gan)}">${yo === "bien" ? "GANASTE" : yo === "mal" ? "PERDISTE" : "Estás igual"}</div>
-      <div class="m ${cls(gan)}">${usd0(Math.abs(gan))} <span style="font-size:20px">(${pct(rc)})</span></div>
-      <div class="t">Empezaste con ${usd0(ult.aportes)} · hoy tienes <b>${usd0(ult.cuenta)}</b></div></div>
-    <div class="tres" style="grid-template-columns:1fr 1fr">
-      <div><div class="k">El mercado (SPY) en el mismo tiempo</div><div class="v ${cls(rs)}">${pct(rs)}</div></div>
-      <div><div class="k">${dif >= 0 ? "Le vas ganando al mercado" : "Vas perdiendo contra el mercado"}</div><div class="v ${cls(dif)}">${usd0(Math.abs(dif))}</div></div>
-    </div>
-    <div class="aviso">Llevas ${dias} días hábiles. ${dias < DIAS_PARA_CONCLUIR ? `Para sacar conclusiones faltan ~${DIAS_PARA_CONCLUIR - dias}.` : "Ya hay suficientes días para sacar conclusiones."}</div>`;
-
+      <div class="g ${cls(gan)}">${yo === "bien" ? "GANASTE" : yo === "mal" ? "PERDISTE" : "Estás igual"} <span class="m ${cls(gan)}">${usd0(Math.abs(gan))}</span></div>
+      <div class="t">desde el ${fcorta(D.inicio)} · hoy tienes <b>${usd0(ult.cuenta)}</b> · toca para ver más</div></div>`;
+  if (!window._RVnacida) {
+    $("m-act").textContent = pct(rc); $("m-act").className = "v " + cls(rc - rs);
+    $("m-spy").textContent = pct(rs); $("m-spy").className = "v";
+  }
+  $("h-act").innerHTML = `<div class="explica">El sistema actual es el que funciona hoy: 10 redes eligen las acciones de 3 carteras
+    y de los rebotes. Cuando nazca la red viva, maneja la otra mitad.</div><div class="filas">
+    <div><span>Mi cuenta</span><b class="${cls(rc - rs)}">${pct(rc)}</b></div><div><span>SPY</span><b>${pct(rs)}</b></div>
+    <div><span>${dif >= 0 ? "Le voy ganando por" : "Voy perdiendo por"}</span><b class="${cls(dif)}">${usd0(Math.abs(dif))}</b></div>
+    <div><span>Días hábiles</span><b>${dias}</b></div></div>`;
+  $("h-spy").innerHTML = `<div class="explica">SPY es el mercado: lo que habría pasado si todo el dinero estuviera en el índice S&P 500.
+    La meta es ganarle todos los días, aunque sea poco.</div><div class="filas"><div><span>SPY desde el ${fcorta(D.inicio)}</span><b>${pct(rs)}</b></div>
+    <div><span>Con SPY tendría</span><b>${usd0(ult.spy)}</b></div></div>`;
   const enAcc = (D.posiciones || []).reduce((t, p) => t + (p.valor || 0), 0);
   const noRe = (D.posiciones || []).reduce((t, p) => t + (p.ganancia || 0), 0);
   const filas = [
@@ -391,6 +416,7 @@ function pintar(D) {
   $("filas").innerHTML = filas.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("");
   window._H = H;
   if (!$("v-resumen").hidden) grafico(H);
+  esquema(D, enAcc);
 
   // --- acciones ---
   const P = (D.posiciones || []).slice().sort((a, b) => b.pct - a.pct);
@@ -459,6 +485,51 @@ function pintar(D) {
   }).join("") : `<div class="vacio">Sin registros aún.</div>`;
 }
 
+// esquema del sistema actual: cómo decide, de arriba abajo; cada caja se toca para ver más
+function esquema(D, enAcc) {
+  const P = D.posiciones || [], pr = D.proxima || {}, sig = Object.values(pr).sort((a, b) => a.dias - b.dias)[0];
+  const expo = D.expo == null ? null : Math.round(D.expo * 100);
+  $("esquema").innerHTML = `
+    <div class="nodo" data-hoja="h-mercado"><b>1 · El mercado</b><span>las ~500 del S&P 500, más las que salieron</span></div>
+    <div class="flecha">▼</div>
+    <div class="nodo" data-hoja="h-filtro"><b>2 · Filtro de entrada</b><span>${expo == null ? "—" : expo < 100 ? `mercado débil: invierte ${expo}% en carteras` : "mercado sano: carteras 100%"}</span></div>
+    <div class="flecha">▼</div>
+    <div class="nodo n" data-hoja="h-redes"><b>3 · 10 redes</b><span>leen precio, Fed y filosofías · entrenadas al ${D.modelo ? fcorta(D.modelo) : "—"}</span></div>
+    <div class="flecha">▼</div>
+    <div class="dos">
+      <div class="nodo" data-hoja="h-carteras"><b>4 · 3 carteras</b><span>10 acciones c/u · rota en ${sig ? sig.dias + " día" + (sig.dias === 1 ? "" : "s") : "—"}</span></div>
+      <div class="nodo" data-hoja="h-rebotes"><b>5 · Rebotes</b><span>${(D.rebotes || []).length} grupos de 5 · a 5 días</span></div>
+    </div>
+    <div class="flecha">▼</div>
+    <div class="nodo o" data-hoja="h-acciones"><b>6 · Tu cuenta: ${P.length} acciones</b><span>${usd0(enAcc)} en acciones · ${usd0(D.efectivo || 0)} en efectivo</span></div>
+    <div class="flecha">▼</div>
+    <div class="nodo" data-hoja="h-historial"><b>7 · Qué hizo cada día</b><span>compras, ventas y cada mes contra SPY</span></div>`;
+  const oc = $("ocultos"), poner = (id, html) => { let e = $(id); if (!e) { e = document.createElement("div"); e.id = id; oc.appendChild(e); } e.innerHTML = html; };
+  poner("h-mercado", `<div class="explica">Mira todas las acciones del S&P 500. Para aprender usa también las que salieron del índice
+    (y las que crecieron), así no aprende solo de las ganadoras.</div>`);
+  poner("h-filtro", `<div class="explica">Si SPY está bajo su promedio de 200 días o el miedo del mercado (VIXY) sube, el mercado está débil:
+    las carteras usan solo el 50% y el resto va a rebotes. Con el mercado sano, todo va a las carteras.</div>
+    <div class="filas"><div><span>Hoy</span><b>${expo == null ? "—" : expo < 100 ? `débil · carteras ${expo}%` : "sano · carteras 100%"}</b></div></div>`);
+  poner("h-redes", `<div class="explica">10 redes eligen las acciones. Leen precios, datos de la Fed y la economía y las filosofías de los grandes
+    inversores. Su objetivo es ganarle a SPY todos los días. Se reentrenan cada semana.</div>
+    <div class="filas"><div><span>Entrenadas con datos hasta</span><b>${D.modelo ? fdia(D.modelo) : "—"}</b></div></div>`);
+  poner("h-rebotes", ((D.rebotes || []).length ? D.rebotes.map(r => `<div class="cart"><b>Grupo ${r.p}</b> <span class="sub">· elegido con datos del ${fdia(r.datos)}</span>
+    <div class="chips">${r.acciones.map(x => `<span class="chip">${x}</span>`).join("")}</div></div>`).join("") : `<div class="vacio">Sin rebotes por ahora.</div>`));
+}
+const TITULO = { "h-cuenta": "Mi cuenta", "h-act": "Sistema actual", "h-red": "Red viva", "h-spy": "Mercado (SPY)", "h-evol": "Evolución general",
+  "h-eventos": "Crecimientos y podas", "h-areas": "Todas las áreas", "h-acciones": "Mis acciones", "h-carteras": "Carteras",
+  "h-historial": "Qué hizo", "h-mercado": "El mercado", "h-filtro": "Filtro de entrada", "h-redes": "Las 10 redes", "h-rebotes": "Rebotes" };
+function verHoja(t, html) { $("hoja-t").textContent = t; $("hoja-c").innerHTML = html; $("hoja").hidden = false; }
+$("hoja").onclick = e => { if (e.target.classList.contains("fondo") || e.target.classList.contains("asa")) $("hoja").hidden = true; };
+document.addEventListener("click", e => {
+  if (!$("hoja").hidden) return;
+  const ar = e.target.closest && e.target.closest("[data-area]");
+  if (ar) return verHoja(corto(ar.dataset.area), (window._AREA || {})[ar.dataset.area] || "");
+  if (e.target.closest && e.target.closest("#ver")) return verHoja("Mi cuenta", $("h-cuenta").innerHTML);
+  const t = e.target.closest && e.target.closest("[data-hoja]");
+  if (t) verHoja(TITULO[t.dataset.hoja] || "", $(t.dataset.hoja).innerHTML);
+});
+
 // gráfico: mi cuenta vs el mercado, en % desde el inicio; verde entre ambas si voy ganando, rojo si voy perdiendo
 function grafico(H) {
   const box = $("graf");
@@ -480,7 +551,7 @@ function grafico(H) {
       });
     }
   }
-  const W = Math.max(300, box.clientWidth || 600), Ht = 230, m = { l: 44, r: 12, t: 14, b: 26 };
+  const W = Math.max(300, box.clientWidth || 600), Ht = Math.max(160, box.clientHeight || 230), m = { l: 44, r: 12, t: 14, b: 26 };
   // eje con números redondos
   const rvv = rv ? rv.filter(v => v != null) : [];
   let lo = Math.min(0, ...c, ...k, ...rvv), hi = Math.max(0, ...c, ...k, ...rvv);
