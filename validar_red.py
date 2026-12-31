@@ -1534,6 +1534,8 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
         """Cuenta de cada día del bloque d (seguidos), decidiendo uno tras otro con lo que tenía."""
         # solo se piensa en las acciones que se pueden comprar en estos días (o que ya tiene): mucho más rápido
         idx = np.where(M[d].any(axis=0) | (w_ant[:-1].detach().numpy() > 0))[0]
+        if len(idx) == 0:          # días sin ninguna acción comprable: igual pasa una (queda bloqueada) para no romper
+            idx = np.array([0])
         filas_ = (d[:, None] + OFFS[None, :]).ravel()
         x = Fs[np.ix_(filas_, idx)].reshape(len(d), len(OFFS), len(idx), -1).transpose(0, 2, 1, 3)
         o_ = net(torch.from_numpy(np.ascontiguousarray(x)))[:, :, 0]
