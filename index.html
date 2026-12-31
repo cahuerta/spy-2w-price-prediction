@@ -120,7 +120,7 @@
 <main>
   <section class="vista" id="v-resumen">
     <div id="ver"></div>
-    <div id="mitades" hidden>
+    <div id="mitades">
       <h2>Las dos mitades contra el mercado</h2>
       <div class="rv-tres">
         <div><div class="k">Sistema actual</div><div class="v" id="m-act">—</div></div>
@@ -216,9 +216,9 @@ try { const p = localStorage.getItem("pestana"); if (p && $("v-" + p)) abrir(p);
 
 // ---------------- red viva ----------------
 const LUGAR = {   // dónde va cada área en el dibujo del cerebro (vista lateral, la frente a la izquierda)
-  "Decisión": [0.20, 0.36], "Soros/Dalio (precio y mercado)": [0.80, 0.42], "Buffett/Munger": [0.42, 0.22],
-  "Graham": [0.60, 0.20], "Lynch": [0.34, 0.50], "Kiyosaki": [0.56, 0.42], "Musk": [0.74, 0.24],
-  "Eventos": [0.46, 0.66], "Alertas (Munger invertido)": [0.30, 0.68], "Sociedad y economía": [0.64, 0.66]
+  "Decisión": [0.17, 0.45], "Buffett/Munger": [0.36, 0.22], "Graham": [0.56, 0.17], "Musk": [0.76, 0.25],
+  "Lynch": [0.33, 0.50], "Kiyosaki": [0.54, 0.44], "Soros/Dalio (precio y mercado)": [0.80, 0.52],
+  "Alertas (Munger invertido)": [0.25, 0.74], "Eventos": [0.47, 0.72], "Sociedad y economía": [0.68, 0.71]
 };
 function pintarRed(R, D) {
   window._RV = Object.assign({}, R, { desde: (D && D.red_viva_desde) || null });
@@ -245,7 +245,8 @@ function pintarRed(R, D) {
   $("rv-barra").style.width = (ac || 0) + "%";
   $("rv-ac").textContent = ac == null ? "—" : Math.round(ac) + "% de aciertos";
   const ult = (R.historia || [])[R.historia.length - 1] || { neuronas: {}, peso: {} };
-  const areas = R.areas || Object.keys(ult.neuronas || {}), MAX = R.maximo || 64;
+  const areas = R.areas || Object.keys(ult.neuronas || {});
+  const MAX = Math.max(64, ...Object.values(ult.neuronas || {}));
   $("rv-tot").textContent = Object.values(ult.neuronas || {}).reduce((a, b) => a + b, 0);
   const pmax = Math.max(0.0001, ...Object.values(ult.peso || {}));
   let svg = `<svg viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
@@ -258,13 +259,14 @@ function pintarRed(R, D) {
   areas.forEach(a => {
     const [x, y] = LUGAR[a] || [0.2 + 0.15 * (libre++ % 4), 0.85];
     const n = (ult.neuronas || {})[a] || 0, p = (ult.peso || {})[a];
-    const r = 13 + 15 * Math.sqrt(n / MAX);
+    const r = 12 + 14 * Math.sqrt(n / MAX);
     const fuerza = a === "Decisión" ? 1 : (p || 0) / pmax;
     const col = `rgb(${Math.round(14 + (244 - 14) * fuerza)},${Math.round(28 + (114 - 28) * fuerza)},${Math.round(66 + (48 - 66) * fuerza)})`;
     const nom = a.replace(" (precio y mercado)", "").replace(" (Munger invertido)", "").replace("Sociedad y economía", "Fed y economía");
     svg += `<circle cx="${x * 400}" cy="${y * 300}" r="${r}" fill="${col}"/>
       <text x="${x * 400}" y="${y * 300 + 5}" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">${n}</text>
-      <text x="${x * 400}" y="${y * 300 + r + 13}" text-anchor="middle" font-size="11" fill="currentColor">${nom}</text>`;
+      <text x="${x * 400}" y="${y * 300 + r + 12}" text-anchor="middle" font-size="11" font-weight="600" fill="#0e1c42"
+        stroke="#eef0f6" stroke-width="3" paint-order="stroke">${nom}</text>`;
   });
   $("cerebro").innerHTML = svg + "</svg>";
   const E = (R.eventos || []).slice(-25).reverse();
@@ -275,7 +277,15 @@ function pintarRed(R, D) {
 Promise.all([fetch("red_viva.json?t=" + Date.now()).then(r => r.json()),
              fetch("datos.json?t=" + Date.now()).then(r => r.json()).catch(() => null)])
   .then(([R, D]) => pintarRed(R, D))
-  .catch(() => { $("rv-desde").textContent = "La red viva todavía no nace."; });
+  .catch(() => {
+    // todavía no nace: se muestra cómo va a nacer (10 áreas con 16 neuronas cada una) y las mitades vacías
+    const areas = Object.keys(LUGAR), n0 = {};
+    areas.forEach(a => n0[a] = 16);
+    pintarRed({ areas, maximo: 16, eventos: [], curva: [], historia: [{ neuronas: n0, peso: {} }] }, null);
+    $("m-desde").textContent = $("rv-desde").textContent =
+      "La red viva todavía no nace. Cuando nazca, aquí se ve su mitad contra el sistema actual y contra SPY.";
+    $("rv-ev").textContent = "Todavía no hay crecimientos ni podas: empieza cuando nazca.";
+  });
 
 fetch("datos.json?t=" + Date.now()).then(r => r.json()).then(pintar).catch(() => {
   $("sub").textContent = "Todavía no hay datos: aparecen después de la primera corrida del paper trading.";
