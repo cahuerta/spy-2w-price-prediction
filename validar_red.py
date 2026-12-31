@@ -1427,6 +1427,37 @@ def cuenta_red_decide(S1):
     return W
 
 
+def expandir_red(net, nf, H, hid_nuevo):
+    """La red crece sin límite: cuando un área ya usa todo su espacio, toda la red se agranda (más neuronas
+    posibles por área) conservando exactamente lo que ya sabe. Las conexiones nuevas parten casi en cero."""
+    import torch
+    nuevo = crear_red_bloque(nf, H, hid=hid_nuevo, n_precio=NF_PRECIO, grupos=GRUPOS, grafo=GRAFO)
+    viejo, nd = net.state_dict(), nuevo.state_dict()
+    ho, hn, nA = net.vivas.shape[1], hid_nuevo, len(net.nombres)
+    normas = {n + ".weight" for n, m in nuevo.named_modules() if isinstance(m, torch.nn.LayerNorm)}
+    for k, v in viejo.items():
+        w = nd[k]
+        if w.shape == v.shape:
+            nd[k] = v.clone()
+            continue
+        z = w.clone() if k in normas else w.clone() * 0.1
+        if k.startswith("gate.") and k.endswith("weight"):
+            z.view(z.shape[0], nA, hn)[:, :, :ho] = v.view(v.shape[0], nA, ho)
+        elif ("gru" in k or "in_proj" in k) and v.shape[0] == 3 * ho:
+            for c in range(3):
+                if v.dim() == 1:
+                    z[c * hn:c * hn + ho] = v[c * ho:(c + 1) * ho]
+                else:
+                    z[c * hn:c * hn + ho, :v.shape[1]] = v[c * ho:(c + 1) * ho]
+        else:
+            z[tuple(slice(0, d_) for d_ in v.shape)] = v
+        nd[k] = z
+    nuevo.load_state_dict(nd)
+    nuevo.vivas = torch.zeros(net.vivas.shape[0], hn)
+    nuevo.vivas[:, :ho] = net.vivas
+    return nuevo
+
+
 def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, costo_bps=5.0, epocas_infancia=15,
                       objetivo="rico", nacen=16, cada_noche=1, ventana=10, max_poda=1, min_vivas=4,
                       archivo="red_continua.json", fechas=None, estado=None, tickers=None):
@@ -1454,12 +1485,13 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
     Y1 = np.nan_to_num(Y[:, sel, 0]).astype(np.float32)          # lo que le ganó cada acción a SPY al día siguiente
     M = (FILTRO[:, sel] if FILTRO is not None else np.ones((T, len(sel)), bool))
     n = len(sel)
-    net = crear_red_bloque(nf, Y.shape[2], hid=NEURONAS, n_precio=NF_PRECIO, grupos=GRUPOS, grafo=GRAFO)
+    hid0 = int(estado.get("hid", NEURONAS)) if estado is not None else NEURONAS
+    net = crear_red_bloque(nf, Y.shape[2], hid=hid0, n_precio=NF_PRECIO, grupos=GRUPOS, grafo=GRAFO)
     tengo_peso = torch.nn.Parameter(torch.zeros(1))              # cuánto valora seguir con lo que ya tiene
     # nace pequeña: cada área parte con 'nacen' neuronas vivas (de NEURONAS posibles)
     areas = list(net.nombres) + ["Decisión"]
-    net.vivas = torch.zeros(len(areas), NEURONAS)
-    net.vivas[:, :min(nacen, NEURONAS)] = 1.0
+    net.vivas = torch.zeros(len(areas), hid0)
+    net.vivas[:, :min(nacen, hid0)] = 1.0
     eventos, historia = [], []
     Rs = np.nan_to_num(R[:, sel]).astype(np.float32)
     hs = list(HORIZONTES)[: Y.shape[2]]
@@ -1564,7 +1596,7 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
     def noche(t):
         """Cada ~3 meses, de noche: poda las neuronas que casi no trabajan y, si dejó de mejorar,
         le nacen neuronas nuevas al área que la red más usa."""
-        nonlocal ultima_nota
+        nonlocal ultima_nota, net, opt
         st = net.ultimo_st
         nota = float(np.mean(perdidas[-ventana:])) if len(perdidas) >= ventana else None
         nota_ant = float(np.mean(perdidas[-2 * ventana:-ventana])) if len(perdidas) >= 2 * ventana else None
@@ -1589,6 +1621,12 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
                 ultima_nota = t
                 a = int(np.argmax(g))                                 # el área que más usa
                 for aa in (a, len(areas) - 1):                        # y el área de decisión
+                    if not (net.vivas[aa].numpy() == 0).any():
+                        # sin límite: si el área ya está llena, toda la red se agranda al doble y sigue creciendo
+                        h_ = net.vivas.shape[1]
+                        net = expandir_red(net, nf, Y.shape[2], h_ * 2)
+                        opt = torch.optim.Adam(list(net.parameters()) + [tengo_peso], lr=LR, weight_decay=1e-4)
+                        eventos.append({"fecha": fecha, "tipo": "agranda", "area": "toda la red", "n": int(h_)})
                     muertas = np.where(net.vivas[aa].numpy() == 0)[0][:4]
                     if len(muertas):
                         net.vivas[aa, muertas] = 1.0
@@ -1629,7 +1667,7 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
     noche(fin)
     try:
         with open(archivo, "w") as fh:
-            json.dump({"areas": areas, "maximo": NEURONAS, "eventos": eventos, "historia": historia,
+            json.dump({"areas": areas, "maximo": int(net.vivas.shape[1]), "eventos": eventos, "historia": historia,
                        "objetivo": objetivo}, fh, ensure_ascii=False)
         print(f"  red continua: {len([e for e in eventos if e['tipo'] == 'crece'])} crecimientos, "
               f"{len([e for e in eventos if e['tipo'] == 'poda'])} podas; neuronas al final: {historia[-1]['neuronas']}")
@@ -1643,7 +1681,8 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
                       "mem_fechas": [fe[d] for d in mem_dias], "mem_imp": list(mem_imp), "perdidas": perdidas[-100:],
                       "W": pd.DataFrame(W[a_:fin + 1], index=fe[a_:fin + 1],
                                         columns=[tickers[i] for i in sel] + ["SPY"]),
-                      "ultimo": fe[fin], "areas": areas, "nf": nf, "objetivo": objetivo}
+                      "ultimo": fe[fin], "areas": areas, "nf": nf, "objetivo": objetivo,
+                      "hid": int(net.vivas.shape[1])}
     Wf = np.zeros((T, N + 1), dtype=np.float32)
     Wf[:, sel] = W[:, :-1]
     Wf[:, -1] = W[:, -1]
