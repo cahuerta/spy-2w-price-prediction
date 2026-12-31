@@ -1500,7 +1500,13 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
 
     def pesos(d, w_ant):
         """Cuenta de cada día del bloque d (seguidos), decidiendo uno tras otro con lo que tenía."""
-        o = net(lote_bloque(Fs, d))[:, :, 0]
+        # solo se piensa en las acciones que se pueden comprar en estos días (o que ya tiene): mucho más rápido
+        idx = np.where(M[d].any(axis=0) | (w_ant[:-1].detach().numpy() > 0))[0]
+        filas_ = (d[:, None] + OFFS[None, :]).ravel()
+        x = Fs[np.ix_(filas_, idx)].reshape(len(d), len(OFFS), len(idx), -1).transpose(0, 2, 1, 3)
+        o_ = net(torch.from_numpy(np.ascontiguousarray(x)))[:, :, 0]
+        o = torch.full((len(d), Fs.shape[1]), -1e4)
+        o = o.index_copy(1, torch.from_numpy(idx), o_)
         m = torch.from_numpy(M[d])
         sal, w = [], w_ant
         for j in range(len(d)):
