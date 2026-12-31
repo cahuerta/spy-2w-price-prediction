@@ -1,12 +1,12 @@
-"""Red viva: la red continua conectada a una cuenta de práctica PROPIA (su 50% del capital).
+"""Red viva: la red continua que maneja el 50% de la MISMA cuenta (el otro 50% sigue con el sistema actual).
 
 - Nace una sola vez (--nacer): aprende con toda la historia y vive día a día por ella hasta hoy.
 - Después, cada día: aprende de lo que ya pasó (aciertos, errores y caídas), duerme y repasa su memoria,
   crece y poda, y decide la cuenta de hoy.
 - Guarda su estado (red, neuronas vivas, memoria y lo que tiene) en red_viva.pt para seguir mañana.
 - Escribe red_viva.json para la página (áreas, neuronas, crecimientos, podas y su resultado).
-- Solo manda órdenes con --operar y si existen las llaves de su propia cuenta (ALPACA2_API_KEY y
-  ALPACA2_SECRET_KEY). Sin eso, solo aprende y muestra lo que haría.
+- No manda órdenes: deja sus pesos de hoy en red_viva.json y la corrida diaria de la cuenta (operar_paper.py)
+  junta las dos mitades en una sola tanda de órdenes (cuando MITAD_RED_VIVA esté activado).
 """
 import argparse
 import json
@@ -31,43 +31,9 @@ def preparar(years):
     return tk, F, Y, R, spyR, fechas
 
 
-def operar(w_hoy, tk, umbral=0.005):
-    """Lleva la cuenta propia de la red a los pesos de hoy (solo con --operar y llaves propias)."""
-    key, secret = os.getenv("ALPACA2_API_KEY"), os.getenv("ALPACA2_SECRET_KEY")
-    if not key or not secret:
-        print("Sin llaves de la cuenta propia de la red (ALPACA2_*): no se mandan órdenes.")
-        return
-    from alpaca.trading.client import TradingClient
-    from alpaca.trading.enums import OrderSide, TimeInForce
-    from alpaca.trading.requests import MarketOrderRequest
-    cli = TradingClient(key, secret, paper=True)          # siempre cuenta de práctica
-    if not cli.get_clock().is_open:
-        print("Mercado cerrado: no se opera.")
-        return
-    cuenta = cli.get_account()
-    equity = float(cuenta.equity)
-    tiene = {p.symbol: float(p.market_value) for p in cli.get_all_positions()}
-    objetivo = {s: float(w) for s, w in zip(list(tk) + [vr.BENCH], w_hoy) if w > 0.002}
-    ordenes = [(s, -v) for s, v in tiene.items() if s not in objetivo]
-    ordenes += [(s, equity * 0.99 * w - tiene.get(s, 0.0)) for s, w in objetivo.items()]
-    ordenes = [(s, d) for s, d in ordenes if abs(d) >= max(25.0, umbral * equity)]
-    for s, d in sorted(ordenes, key=lambda o: o[1]):     # primero ventas, después compras
-        try:
-            if d < 0 and s in tiene and abs(d) >= tiene[s] * 0.98:
-                cli.close_position(s)
-            else:
-                cli.submit_order(MarketOrderRequest(symbol=s, notional=round(abs(d), 2),
-                                                    side=OrderSide.BUY if d > 0 else OrderSide.SELL,
-                                                    time_in_force=TimeInForce.DAY))
-            print(f"  {'compra' if d > 0 else 'venta'} {s}: ${abs(d):,.0f}")
-        except Exception as e:  # noqa: BLE001
-            print(f"  {s}: no se pudo ({e})")
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--nacer", action="store_true", help="nace: aprende con toda la historia (10 años)")
-    ap.add_argument("--operar", action="store_true", help="mandar órdenes a su cuenta propia")
     a = ap.parse_args()
     import torch
     estado = None
@@ -99,11 +65,9 @@ def main():
     except Exception:  # noqa: BLE001
         d = {}
     d["hoy"] = {"fecha": str(fechas[-1].date()), "spy": round(float(w_hoy[-1]), 4),
-                "acciones": {tk[i]: round(float(w_hoy[i]), 4) for i in orden[:30] if w_hoy[i] >= 0.005}}
+                "acciones": {tk[i]: round(float(w_hoy[i]), 5) for i in orden if w_hoy[i] >= 0.001}}
     d["actualizado"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     json.dump(d, open(PAGINA, "w"), ensure_ascii=False)
-    if a.operar:
-        operar(w_hoy, tk)
 
 
 if __name__ == "__main__":

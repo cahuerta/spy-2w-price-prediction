@@ -41,6 +41,9 @@ jobs:
       - name: Traer el modelo entrenado (rama 'modelo')
         run: |
           git fetch -q origin modelo:refs/remotes/origin/modelo && git show origin/modelo:modelo_red.pt > modelo_red.pt && echo "Modelo descargado" || echo "Todavía no hay modelo entrenado"
+      - name: Traer los pesos de la red viva (rama 'red-viva'; solo se usan si MITAD_RED_VIVA está activado)
+        run: |
+          git fetch -q origin red-viva:refs/remotes/origin/red-viva && git show origin/red-viva:red_viva.json > red_viva.json && echo "Pesos de la red viva descargados" || echo "La red viva todavía no vive"
       - name: Traer el registro histórico (rama 'registro', la que publica la página)
         run: |
           git fetch -q origin registro:refs/remotes/origin/registro && git worktree add -q registro origin/registro && echo "Registro descargado" || mkdir -p registro

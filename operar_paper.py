@@ -20,7 +20,8 @@ el cliente se crea siempre con paper=True.
 import argparse
 import os
 import sys
-from datetime import datetime
+import json
+from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
@@ -163,6 +164,29 @@ def objetivo_red(previo, expo_hoy, recalcular, guardadas, rebotes_calc, rebotes_
     return tope_por_sector(objetivo), carts, reb
 
 
+# Red viva: la red que aprende cada día maneja el 50% de ESTA MISMA cuenta. Apagada hasta que la prueba dé
+# resultado (poner True para activarla). Lee sus pesos de red_viva.json (rama 'red-viva').
+MITAD_RED_VIVA = False
+PARTE_RED_VIVA = 0.50
+
+
+def pesos_red_viva(archivo="red_viva.json", max_dias=4):
+    """Los pesos que la red viva quiere hoy ({acción: peso}, SPY incluido), o None si no hay o están viejos."""
+    try:
+        d = json.load(open(archivo))
+        h = d["hoy"]
+        if (datetime.now(timezone.utc).date() - datetime.fromisoformat(h["fecha"]).date()).days > max_dias:
+            print("Red viva: sus pesos están viejos; hoy no se usan.")
+            return None
+        w = dict(h["acciones"])
+        w[vr.BENCH] = w.get(vr.BENCH, 0.0) + float(h["spy"])
+        tot = sum(w.values())
+        return {k: v / tot for k, v in w.items() if v > 0} if tot > 0 else None
+    except Exception as e:  # noqa: BLE001
+        print("Red viva: no hay pesos para hoy:", e)
+        return None
+
+
 TOPE_SECTOR = None   # sin tope por sector: el de 40% dio resultado mixto (perdió en la validación del 24-dic) y dejaba efectivo parado
 
 
@@ -258,6 +282,8 @@ def correr():
         # en las mismas acciones que ya corresponde tener, sin cambiar ninguna
         sobra = float(cuenta.cash) / equity - EFECTIVO if equity else 0.0
         invertir_libre = posiciones and sobra > EFECTIVO_MAX
+        if MITAD_RED_VIVA and pesos_red_viva() is not None:
+            motivo = (motivo + " + " if motivo else "") + "la red viva decide su mitad de hoy"
         if invertir_libre:
             motivo = (motivo + " + " if motivo else "") + f"invertir efectivo libre ({sobra * 100:.0f}% de la cuenta)"
         REG.update(estrategia="red", dia=n_hoy, expo=expo_hoy, spy=spy, rota_hoy=[j + 1 for j in rotan],
@@ -296,6 +322,17 @@ def correr():
                   + " (las demás mantienen sus acciones hasta su rotación)")
         reb_vivos = reb_guard if expo_hoy < 1 else {}       # con el mercado sano no hay rebotes
         objetivo, carts, reb = objetivo_red(previo, expo_hoy, recalcular, guardadas, reb_toca, reb_vivos)
+        if MITAD_RED_VIVA:
+            wv = pesos_red_viva()
+            if wv:
+                # una sola cuenta: 50% lo decide el sistema actual y 50% la red viva; una sola tanda de órdenes
+                tot_a = sum(objetivo.values()) or 1.0
+                mezcla = {k: (1 - PARTE_RED_VIVA) * v for k, v in objetivo.items()}
+                for k, v in wv.items():
+                    mezcla[k] = mezcla.get(k, 0.0) + PARTE_RED_VIVA * v * tot_a
+                objetivo = mezcla
+                REG["red_viva"] = wv
+                print(f"\nRed viva: maneja el {PARTE_RED_VIVA * 100:.0f}% de la cuenta ({len(wv)} posiciones).")
         REG["motivo"] = motivo
         REG["carteras"] = [{"n": j, "datos": str(d), "acciones": list(accs)} for j, d, accs in carts]
         REG["rebotes"] = [{"p": j + 1, "n": n, "datos": str(d), "acciones": list(accs)}

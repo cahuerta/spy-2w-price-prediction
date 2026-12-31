@@ -3,16 +3,13 @@ name: Red viva (la red continua con su propia cuenta)
 # La red que aprende cada día. NO corre sola todavía (sin horario): se activa cuando la prueba dé resultado.
 # - modo "nacer": aprende con toda la historia y guarda su estado (rama 'red-viva').
 # - modo "dia": sigue viviendo donde quedó: aprende de lo nuevo, duerme, crece/poda y decide la cuenta de hoy.
-# Solo manda órdenes con operar = si y con las llaves de SU cuenta de práctica (ALPACA2_API_KEY / ALPACA2_SECRET_KEY).
+# No manda órdenes: deja sus pesos en red_viva.json y la cuenta (paper.yml) junta las dos mitades 50/50.
 on:
   workflow_dispatch:
     inputs:
       modo:
         description: "nacer (la primera vez) o dia"
         default: "dia"
-      operar:
-        description: "Mandar órdenes a su cuenta propia (si/no)"
-        default: "no"
 
 jobs:
   vivir:
@@ -34,11 +31,9 @@ jobs:
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
-          ALPACA2_API_KEY: ${{ secrets.ALPACA2_API_KEY }}
-          ALPACA2_SECRET_KEY: ${{ secrets.ALPACA2_SECRET_KEY }}
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
-        run: python -u red_viva.py ${{ inputs.modo == 'nacer' && '--nacer' || '' }} ${{ inputs.operar == 'si' && '--operar' || '' }} 2>&1 | tee salida.txt; exit ${PIPESTATUS[0]}
+        run: python -u red_viva.py ${{ inputs.modo == 'nacer' && '--nacer' || '' }} 2>&1 | tee salida.txt; exit ${PIPESTATUS[0]}
       - name: Guardar su estado (rama 'red-viva')
         if: success()
         run: |
