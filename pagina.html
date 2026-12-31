@@ -85,6 +85,13 @@
   .rv-tres .k { font-size: 12.5px; color: var(--text-2); }
   .rv-tres .v { font-size: 22px; font-weight: 750; font-variant-numeric: tabular-nums; }
   .evol { margin: 14px 0 4px; }
+  .leyenda-c { display: flex; gap: 14px; justify-content: center; font-size: 13px; color: var(--text-2); margin-top: 4px; }
+  .leyenda-c i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+  .area-f { display: grid; grid-template-columns: 112px 1fr 42px; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line, #e6e8ef); }
+  .area-f .nm { font-size: 14px; font-weight: 600; }
+  .area-f .nm small { display: block; font-weight: 400; font-size: 12px; color: var(--text-2); }
+  .area-f .n { font-size: 18px; font-weight: 750; text-align: right; font-variant-numeric: tabular-nums; }
+  .area-f svg { width: 100%; height: 34px; display: block; }
   .evol .bar { position: relative; height: 16px; background: var(--surface-2); border-radius: 8px; overflow: hidden; }
   .evol .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #f47230; border-radius: 8px; }
   .evol .bar b { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 2px; background: #0e1c42; }
@@ -152,28 +159,25 @@
     <div class="sub-v" id="bit" hidden></div>
   </section>
   <section class="vista" id="v-redviva" hidden>
+    <div class="aviso" id="rv-desde" style="margin-top:0"></div>
     <div class="rv-grid">
       <div>
-        <h2>Las dos mitades contra el mercado</h2>
-        <div class="rv-tres">
-          <div><div class="k">Sistema actual</div><div class="v" id="rv-act">—</div></div>
-          <div><div class="k">Red viva</div><div class="v" id="rv-red">—</div></div>
-          <div><div class="k">Mercado (SPY)</div><div class="v" id="rv-spy">—</div></div>
-        </div>
-        <div class="aviso" id="rv-desde"></div>
+        <h2>Su cerebro: <span id="rv-tot">—</span> neuronas</h2>
+        <div id="cerebro"></div>
+        <div class="leyenda-c"><span><i style="background:#14213d"></i>área</span><span><i style="background:#f47230"></i>creció esta semana</span><span><i style="background:#9a9ca4"></i>podó esta semana</span></div>
         <div class="evol">
           <h2>Evolución general</h2>
           <div class="bar"><i id="rv-barra"></i><b></b></div>
           <div class="lbl"><span>0%</span><span id="rv-ac">—</span><span>100%</span></div>
-          <div class="aviso">Días que le ganó a SPY en sus últimos 20 días (la raya del medio es 50%).</div>
+          <div class="aviso">Días que le ganó a SPY en sus últimos 20 días. La raya del medio es 50%: a la derecha va aprendiendo.</div>
         </div>
-        <h2>Crecimientos y podas</h2>
-        <div id="rv-ev" class="sub"></div>
       </div>
       <div>
-        <h2>Su cerebro: <span id="rv-tot">—</span> neuronas</h2>
-        <div id="cerebro"></div>
-        <div class="aviso">Cada círculo es un área; el número son sus neuronas vivas. Más naranja = la red la usa más.</div>
+        <h2>Cuánto va creciendo cada área</h2>
+        <div id="rv-areas"></div>
+        <h2>Momentos de crecimiento y poda</h2>
+        <div id="rv-linea"></div>
+        <div id="rv-ev" class="sub"></div>
       </div>
     </div>
   </section>
@@ -215,10 +219,10 @@ document.querySelectorAll(".seg").forEach(g => g.querySelectorAll("button").forE
 try { const p = localStorage.getItem("pestana"); if (p && $("v-" + p)) abrir(p); } catch (e) {}
 
 // ---------------- red viva ----------------
-const LUGAR = {   // dónde va cada área en el dibujo del cerebro (vista lateral, la frente a la izquierda)
-  "Decisión": [0.17, 0.45], "Buffett/Munger": [0.36, 0.22], "Graham": [0.56, 0.17], "Musk": [0.76, 0.25],
-  "Lynch": [0.33, 0.50], "Kiyosaki": [0.54, 0.44], "Soros/Dalio (precio y mercado)": [0.80, 0.52],
-  "Alertas (Munger invertido)": [0.25, 0.74], "Eventos": [0.47, 0.72], "Sociedad y economía": [0.68, 0.71]
+const LUGAR = {   // cada área en un lugar del cerebro (vista lateral, la frente a la izquierda)
+  "Decisión": [0.20, 0.33], "Buffett/Munger": [0.43, 0.20], "Graham": [0.62, 0.20], "Musk": [0.80, 0.25],
+  "Lynch": [0.27, 0.56], "Kiyosaki": [0.52, 0.44], "Soros/Dalio (precio y mercado)": [0.84, 0.46],
+  "Alertas (Munger invertido)": [0.42, 0.66], "Eventos": [0.65, 0.60], "Sociedad y economía": [0.76, 0.83]
 };
 function pintarRed(R, D) {
   window._RV = Object.assign({}, R, { desde: (D && D.red_viva_desde) || null });
@@ -235,44 +239,95 @@ function pintarRed(R, D) {
       rAct = desde ? ((rc - 0.5 * rRed / 100) / 0.5) * 100 : rc * 100;
     }
   }
-  [["rv-act", rAct], ["rv-red", rRed], ["rv-spy", rSpy], ["m-act", rAct], ["m-red", rRed], ["m-spy", rSpy]].forEach(([id, v]) => {
+  [["m-act", rAct], ["m-red", rRed], ["m-spy", rSpy]].forEach(([id, v]) => {
     $(id).textContent = pct(v); $(id).className = "v " + cls(v - (rSpy || 0)); });
-  $("rv-spy").className = "v"; $("m-spy").className = "v";
+  $("m-spy").className = "v";
   if (tramo.length) { $("mitades").hidden = false; $("ley-red").hidden = false; if (window._H) grafico(window._H); }
   $("m-desde").textContent = $("rv-desde").textContent = tramo.length ? `Desde el ${fdia(tramo[0].fecha)} (${tramo.length} días).` +
     (desde ? "" : " La red viva todavía no maneja dinero: es lo que habría ganado.") : "La red viva todavía no empieza.";
   const u = C.slice(-20), ac = u.length ? u.filter(x => x.red > x.spy).length / u.length * 100 : null;
   $("rv-barra").style.width = (ac || 0) + "%";
   $("rv-ac").textContent = ac == null ? "—" : Math.round(ac) + "% de aciertos";
-  const ult = (R.historia || [])[R.historia.length - 1] || { neuronas: {}, peso: {} };
+  const Hs = R.historia || [], ult = Hs[Hs.length - 1] || { neuronas: {}, peso: {} };
   const areas = R.areas || Object.keys(ult.neuronas || {});
-  const MAX = Math.max(64, ...Object.values(ult.neuronas || {}));
+  const E = R.eventos || [];
   $("rv-tot").textContent = Object.values(ult.neuronas || {}).reduce((a, b) => a + b, 0);
-  const pmax = Math.max(0.0001, ...Object.values(ult.peso || {}));
-  let svg = `<svg viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
-    <ellipse cx="300" cy="245" rx="52" ry="30" fill="#e3e6ef" stroke="#0e1c42" stroke-width="3"/>
-    <path d="M40 160 C30 90 90 30 170 30 C220 10 330 25 360 90 C385 140 375 200 330 215 C300 250 240 255 200 240
-      C160 260 100 255 80 225 C55 215 45 195 40 160 Z" fill="#eef0f6" stroke="#0e1c42" stroke-width="3"/>
-    <path d="M190 34 C180 90 170 140 160 190" stroke="#0e1c4255" stroke-width="3" fill="none"/>
-    <path d="M90 200 C150 170 220 165 280 140" stroke="#0e1c4255" stroke-width="3" fill="none"/>`;
-  let libre = 0;
-  areas.forEach(a => {
-    const [x, y] = LUGAR[a] || [0.2 + 0.15 * (libre++ % 4), 0.85];
-    const n = (ult.neuronas || {})[a] || 0, p = (ult.peso || {})[a];
-    const r = 12 + 14 * Math.sqrt(n / MAX);
-    const fuerza = a === "Decisión" ? 1 : (p || 0) / pmax;
-    const col = `rgb(${Math.round(14 + (244 - 14) * fuerza)},${Math.round(28 + (114 - 28) * fuerza)},${Math.round(66 + (48 - 66) * fuerza)})`;
-    const nom = a.replace(" (precio y mercado)", "").replace(" (Munger invertido)", "").replace("Sociedad y economía", "Fed y economía");
-    svg += `<circle cx="${x * 400}" cy="${y * 300}" r="${r}" fill="${col}"/>
-      <text x="${x * 400}" y="${y * 300 + 5}" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">${n}</text>
-      <text x="${x * 400}" y="${y * 300 + r + 12}" text-anchor="middle" font-size="11" font-weight="600" fill="#0e1c42"
-        stroke="#eef0f6" stroke-width="3" paint-order="stroke">${nom}</text>`;
-  });
-  $("cerebro").innerHTML = svg + "</svg>";
-  const E = (R.eventos || []).slice(-25).reverse();
-  $("rv-ev").innerHTML = E.length ? E.map(e => `<div class="ev"><span>${e.tipo === "crece" ? "🌱" : "✂️"}</span>
-    <span>${fdia(e.fecha)}</span><span>${e.area}</span><b class="${e.tipo === "crece" ? "gana" : ""}">${e.tipo === "crece" ? "+" : "−"}${e.n}</b></div>`).join("")
+  // qué pasó en la última semana en cada área (para el color del borde)
+  const hoyF = ult.fecha || "", hace7 = hoyF ? new Date(new Date(hoyF).getTime() - 7 * 864e5).toISOString().slice(0, 10) : "";
+  const reciente = {};
+  E.filter(e => e.fecha > hace7).forEach(e => reciente[e.area] = e.tipo === "poda" ? "poda" : "crece");
+  $("cerebro").innerHTML = dibujoCerebro(areas, ult.neuronas || {}, reciente);
+  // cada área: sus neuronas en el tiempo, con las marcas de crecimiento y poda
+  $("rv-areas").innerHTML = areas.map(a => {
+    const serie = Hs.map(h => (h.neuronas || {})[a] || 0), n = serie[serie.length - 1] || 0;
+    const cr = E.filter(e => e.area === a && e.tipo !== "poda").reduce((s, e) => s + e.n, 0);
+    const po = E.filter(e => e.area === a && e.tipo === "poda").reduce((s, e) => s + e.n, 0);
+    return `<div class="area-f"><div class="nm">${corto(a)}<small>🌱 +${cr} · ✂️ −${po}</small></div>
+      ${miniArea(serie, Hs.map(h => h.fecha), E.filter(e => e.area === a))}<div class="n">${n}</div></div>`;
+  }).join("");
+  $("rv-linea").innerHTML = lineaEventos(Hs, E);
+  const U = E.slice(-10).reverse();
+  $("rv-ev").innerHTML = U.length ? U.map(e => `<div class="ev"><span>${e.tipo === "poda" ? "✂️" : "🌱"}</span>
+    <span>${fdia(e.fecha)}</span><span>${corto(e.area)}</span><b class="${e.tipo === "poda" ? "" : "gana"}">${e.tipo === "poda" ? "−" : "+"}${e.n}</b></div>`).join("")
     : "Todavía no hay crecimientos ni podas.";
+}
+const corto = a => a.replace(" (precio y mercado)", "").replace(" (Munger invertido)", "").replace("Sociedad y economía", "Fed y economía");
+function dibujoCerebro(areas, N, rec) {   // el mismo dibujo del cerebro artificial: vista lateral, la frente a la izquierda
+  const W = 400, H = 344, P = (x, y) => `${(x * W).toFixed(1)} ${(y * H).toFixed(1)}`;
+  const curvas = (pts, dx = 0, dy = 0) => { let d = "M" + P(pts[0][0] + dx, pts[0][1] + dy);
+    for (let i = 1; i + 2 < pts.length; i += 3) d += " C" + [0, 1, 2].map(k => P(pts[i + k][0] + dx, pts[i + k][1] + dy)).join(" ");
+    return d + "Z"; };
+  const cort = [[.10,.52],[.06,.30],[.22,.10],[.42,.10],[.55,.04],[.80,.08],[.88,.28],[.95,.40],[.92,.58],[.82,.62],
+    [.74,.70],[.60,.74],[.48,.70],[.38,.76],[.24,.74],[.20,.64],[.14,.62],[.10,.58],[.10,.52]];
+  const tronco = [[.58,.72],[.60,.80],[.60,.88],[.59,.94],[.62,.96],[.65,.96],[.66,.92],[.66,.84],[.65,.76],[.64,.72]];
+  const az = "#14213d", na = "#f47230";
+  let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:560px;display:block;margin:auto">
+    <path d="${curvas(cort, .025, -.035)}" fill="#dadee8"/>
+    <path d="${curvas(tronco)}" fill="#eceef5" stroke="${az}" stroke-width="2.5"/>
+    <ellipse cx="${.76 * W}" cy="${.80 * H}" rx="${.13 * W}" ry="${.085 * H}" fill="#e3e6ef" stroke="${az}" stroke-width="2.5"/>`;
+  for (let k = 1; k <= 3; k++) { const ry = .085 * H * (1 - k * .22);
+    s += `<path d="M${.76 * W - .13 * W * .99} ${.80 * H + ry * .16} A${.13 * W} ${ry} 0 0 0 ${.76 * W + .13 * W * .99} ${.80 * H + ry * .16}" fill="none" stroke="${az}66" stroke-width="1.5"/>`; }
+  s += `<path d="${curvas(cort)}" fill="#eceef5"/>
+    <path d="M${P(.455,.10)} C${P(.43,.27)} ${P(.40,.42)} ${P(.37,.55)}" stroke="${na}2e" stroke-width="${.035 * W}" stroke-linecap="round" fill="none"/>
+    <path d="M${P(.50,.08)} C${P(.47,.27)} ${P(.44,.44)} ${P(.40,.57)}" stroke="${az}59" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+    <path d="M${P(.24,.66)} C${P(.40,.58)} ${P(.55,.55)} ${P(.67,.46)}" stroke="${az}59" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+    <path d="M${P(.34,.45)} C${P(.40,.31)} ${P(.62,.29)} ${P(.68,.45)}" stroke="${az}73" stroke-width="2" stroke-dasharray="8 6" fill="none"/>
+    <path d="${curvas(cort)}" fill="none" stroke="${az}" stroke-width="2.5"/>`;
+  areas.forEach((a, i) => {
+    const [x, y] = LUGAR[a] || [0.2 + 0.15 * (i % 4), 0.9];
+    const n = N[a] || 0, r = W * (0.036 + 0.0045 * Math.log2(1 + n));
+    const c = rec[a] === "crece" ? na : rec[a] === "poda" ? "#9a9ca4" : az;
+    if (rec[a]) s += `<circle cx="${x * W}" cy="${y * H}" r="${r + 5}" fill="none" stroke="${c}" stroke-width="2.5" opacity=".55">
+      <animate attributeName="r" values="${r + 2};${r + 12};${r + 2}" dur="2.4s" repeatCount="indefinite"/>
+      <animate attributeName="opacity" values=".7;0;.7" dur="2.4s" repeatCount="indefinite"/></circle>`;
+    s += `<circle cx="${x * W}" cy="${y * H}" r="${r}" fill="${c}"/>
+      <text x="${x * W}" y="${y * H + 5}" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">${n}</text>
+      <text x="${x * W}" y="${y * H + r + 13}" text-anchor="middle" font-size="11.5" font-weight="600" fill="${az}"
+        stroke="#ffffff" stroke-width="4" paint-order="stroke">${corto(a)}</text>`;
+  });
+  return s + "</svg>";
+}
+function miniArea(serie, fechas, ev) {    // neuronas del área en el tiempo; verde = creció, gris = podó
+  const W = 200, H = 34, n = serie.length;
+  if (n < 2) return `<svg viewBox="0 0 ${W} ${H}"><line x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}" stroke="#14213d" stroke-width="2"/></svg>`;
+  const mx = Math.max(...serie, 1), mn = Math.min(...serie, 0);
+  const X = i => i / (n - 1) * (W - 4) + 2, Y = v => H - 3 - (v - mn) / (mx - mn || 1) * (H - 8);
+  let s = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><polyline fill="none" stroke="#14213d" stroke-width="2"
+    vector-effect="non-scaling-stroke" points="${serie.map((v, i) => X(i) + "," + Y(v)).join(" ")}"/>`;
+  ev.forEach(e => { const i = fechas.indexOf(e.fecha); if (i < 0) return;
+    s += `<circle cx="${X(i)}" cy="${Y(serie[i])}" r="3.5" fill="${e.tipo === "poda" ? "#9a9ca4" : "#1f9d55"}"/>`; });
+  return s + "</svg>";
+}
+function lineaEventos(Hs, E) {            // una línea de tiempo con cada crecimiento (arriba) y cada poda (abajo)
+  const f0 = (Hs[0] || {}).fecha, f1 = (Hs[Hs.length - 1] || {}).fecha;
+  if (!f0 || f0 === f1) return "";
+  const W = 400, H = 70, t = f => (new Date(f) - new Date(f0)) / (new Date(f1) - new Date(f0)) * (W - 20) + 10;
+  let s = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;display:block"><line x1="10" y1="35" x2="${W - 10}" y2="35" stroke="#14213d" stroke-width="2"/>`;
+  E.forEach(e => { const x = t(e.fecha), up = e.tipo !== "poda", h = 6 + Math.min(20, e.n * 3);
+    s += `<line x1="${x}" y1="35" x2="${x}" y2="${up ? 35 - h : 35 + h}" stroke="${up ? "#1f9d55" : "#9a9ca4"}" stroke-width="3" stroke-linecap="round"/>`; });
+  s += `<text x="10" y="66" font-size="11" fill="#666">${fdia(f0)}</text><text x="${W - 10}" y="66" font-size="11" fill="#666" text-anchor="end">${fdia(f1)}</text>
+    <text x="${W - 10}" y="12" font-size="11" fill="#1f9d55" text-anchor="end">▲ creció</text><text x="10" y="12" font-size="11" fill="#777">▼ podó</text></svg>`;
+  return s;
 }
 Promise.all([fetch("red_viva.json?t=" + Date.now()).then(r => r.json()),
              fetch("datos.json?t=" + Date.now()).then(r => r.json()).catch(() => null)])
