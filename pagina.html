@@ -124,7 +124,7 @@
   .toca { cursor: pointer; }
   #v-resumen .veredicto { padding: 10px; } #v-resumen .veredicto .g { font-size: 20px; } #v-resumen .veredicto .m { font-size: 24px; }
   #v-resumen .rv-tres .v { font-size: 19px; }
-  #graf { flex: 1; min-height: 0; margin: 0; } #graf svg { height: 100%; }
+  #graf { flex: 1; min-height: 0; margin: 0; display: flex; align-items: center; } #graf svg { height: auto; }
   .rv-cab { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   #cerebro { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
   #cerebro svg { max-height: 100%; width: auto !important; max-width: 100%; }
@@ -135,6 +135,18 @@
   .nodo.n { background: #14213d; } .nodo.n b, .nodo.n span { color: #fff; }
   .nodo.o { background: #f47230; border-color: #f47230; } .nodo.o b, .nodo.o span { color: #fff; }
   .flecha { text-align: center; color: #f47230; font-size: 16px; line-height: 1; }
+  .hoy { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .hoy div { background: var(--surface-2); border-radius: 10px; padding: 6px; text-align: center; }
+  .hoy span { display: block; font-size: 12px; color: var(--text-2); } .hoy b { font-size: 18px; font-variant-numeric: tabular-nums; }
+  .hizo { font-size: 13.5px; text-align: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .tit-acc { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; } .tit-acc span { font-size: 12px; color: var(--text-2); }
+  .encuesta { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; }
+  .encuesta .op { flex: 1; max-height: 30px; min-height: 0; display: grid; grid-template-columns: 52px 1fr 46px 62px; align-items: center; gap: 6px; font-size: 13px; }
+  .encuesta .nm { font-weight: 700; } .encuesta .w, .encuesta .g { text-align: right; font-variant-numeric: tabular-nums; } .encuesta .g { font-weight: 600; }
+  .encuesta .bb { height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+  .encuesta .bb i { display: block; height: 100%; background: #14213d; border-radius: 4px; }
+  .mas { display: flex; justify-content: space-between; gap: 6px; }
+  .mas span { flex: 1; text-align: center; font-size: 13px; font-weight: 600; color: #f47230; background: var(--surface-2); border-radius: 8px; padding: 7px 0; }
   .dos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   #hoja { position: fixed; inset: 0; z-index: 20; }
   #hoja .fondo { position: absolute; inset: 0; background: #0008; }
@@ -489,24 +501,35 @@ function pintar(D) {
 function esquema(D, enAcc) {
   const P = D.posiciones || [], pr = D.proxima || {}, sig = Object.values(pr).sort((a, b) => a.dias - b.dias)[0];
   const expo = D.expo == null ? null : Math.round(D.expo * 100);
+  const H = D.historia || [], u1 = H[H.length - 1], u0 = H[H.length - 2];
+  const hoyC = u1 && u0 ? (u1.cuenta / u0.cuenta - 1) * 100 : null, hoyS = u1 && u0 ? (u1.spy / u0.spy - 1) * 100 : null;
+  const tot = enAcc + (D.efectivo || 0), Ps = P.slice().sort((x, y) => y.valor - x.valor), wmax = Math.max(...Ps.map(x => x.valor), 1);
+  const B = (D.bitacora || [])[0] || {}, O = B.ordenes || [];
+  const comp = [...new Set(O.filter(x => x.lado === "compra").map(x => x.accion))], vend = [...new Set(O.filter(x => x.lado === "venta").map(x => x.accion))];
+  window._ACC = {}; Ps.forEach(x => window._ACC[x.accion] = x);
   $("esquema").innerHTML = `
-    <div class="nodo" data-hoja="h-mercado"><b>1 · El mercado</b><span>las ~500 del S&P 500, más las que salieron</span></div>
-    <div class="flecha">▼</div>
-    <div class="nodo" data-hoja="h-filtro"><b>2 · Filtro de entrada</b><span>${expo == null ? "—" : expo < 100 ? `mercado débil: invierte ${expo}% en carteras` : "mercado sano: carteras 100%"}</span></div>
-    <div class="flecha">▼</div>
-    <div class="nodo n" data-hoja="h-redes"><b>3 · 10 redes</b><span>leen precio, Fed y filosofías · entrenadas al ${D.modelo ? fcorta(D.modelo) : "—"}</span></div>
-    <div class="flecha">▼</div>
-    <div class="dos">
-      <div class="nodo" data-hoja="h-carteras"><b>4 · 3 carteras</b><span>10 acciones c/u · rota en ${sig ? sig.dias + " día" + (sig.dias === 1 ? "" : "s") : "—"}</span></div>
-      <div class="nodo" data-hoja="h-rebotes"><b>5 · Rebotes</b><span>${(D.rebotes || []).length} grupos de 5 · a 5 días</span></div>
+    <div class="hoy toca" data-hoja="h-historial">
+      <div><span>Hoy${u1 ? " (" + fcorta(u1.f) + ")" : ""}</span><b class="${cls(hoyC - hoyS)}">${pct(hoyC)}</b></div>
+      <div><span>SPY hoy</span><b>${pct(hoyS)}</b></div>
+      <div><span>${hoyC >= hoyS ? "Le gané" : "Perdí"}</span><b class="${cls(hoyC - hoyS)}">${hoyC == null ? "—" : pct(hoyC - hoyS)}</b></div>
     </div>
-    <div class="flecha">▼</div>
-    <div class="nodo o" data-hoja="h-acciones"><b>6 · Tu cuenta: ${P.length} acciones</b><span>${usd0(enAcc)} en acciones · ${usd0(D.efectivo || 0)} en efectivo</span></div>
-    <div class="flecha">▼</div>
-    <div class="nodo" data-hoja="h-historial"><b>7 · Qué hizo cada día</b><span>compras, ventas y cada mes contra SPY</span></div>`;
+    <div class="hizo toca" data-hoja="h-historial">${O.length ? `${vend.length ? `<span class="pierde">Vendió</span> ${vend.join(", ")}` : ""}${vend.length && comp.length ? " · " : ""}${comp.length ? `<span class="gana">Compró</span> ${comp.join(", ")}` : ""}` : "Hoy no compró ni vendió"}</div>
+    <div class="tit-acc"><b>Lo que tiene: ${Ps.length} acciones</b><span>% de la cuenta · gana/pierde</span></div>
+    <div class="encuesta">${Ps.map(x => `<div class="op toca" data-acc="${x.accion}">
+      <span class="nm">${x.accion}</span><span class="bb"><i style="width:${(x.valor / wmax * 100).toFixed(1)}%"></i></span>
+      <span class="w">${(x.valor / tot * 100).toFixed(1).replace(".", ",")}%</span><span class="g ${cls(x.pct)}">${pct(x.pct)}</span></div>`).join("")}
+      <div class="op"><span class="nm">Efectivo</span><span class="bb"><i style="width:${((D.efectivo || 0) / wmax * 100).toFixed(1)}%;background:#9a9ca4"></i></span>
+      <span class="w">${((D.efectivo || 0) / tot * 100).toFixed(1).replace(".", ",")}%</span><span class="g"></span></div>
+    </div>
+    <div class="mas"><span class="toca" data-hoja="h-carteras">Carteras</span><span class="toca" data-hoja="h-rebotes">Rebotes</span>
+      <span class="toca" data-hoja="h-como">Cómo funciona</span><span class="toca" data-hoja="h-historial">Historial</span></div>`;
   const oc = $("ocultos"), poner = (id, html) => { let e = $(id); if (!e) { e = document.createElement("div"); e.id = id; oc.appendChild(e); } e.innerHTML = html; };
-  poner("h-mercado", `<div class="explica">Mira todas las acciones del S&P 500. Para aprender usa también las que salieron del índice
-    (y las que crecieron), así no aprende solo de las ganadoras.</div>`);
+  poner("h-como", `<div class="explica"><b>1 · El mercado.</b> Mira todas las acciones del S&P 500 (y para aprender, también las que salieron).</div>
+    <div class="explica"><b>2 · Filtro de entrada.</b> Si SPY está bajo su promedio de 200 días o el miedo (VIXY) sube, las carteras usan el 50% y el resto va a rebotes.
+    Hoy: ${expo == null ? "—" : expo < 100 ? `débil · carteras ${expo}%` : "sano · carteras 100%"}.</div>
+    <div class="explica"><b>3 · 10 redes.</b> Leen precios, Fed y economía y las filosofías de los grandes inversores. Objetivo: ganarle a SPY cada día.
+    Se reentrenan cada semana; datos hasta ${D.modelo ? fdia(D.modelo) : "—"}.</div>
+    <div class="explica"><b>4 · 3 carteras</b> de 10 acciones que rotan cada 21 días, en fechas distintas, y <b>5 · rebotes</b>: 5 grupos de 5 acciones a 5 días.</div>`);
   poner("h-filtro", `<div class="explica">Si SPY está bajo su promedio de 200 días o el miedo del mercado (VIXY) sube, el mercado está débil:
     las carteras usan solo el 50% y el resto va a rebotes. Con el mercado sano, todo va a las carteras.</div>
     <div class="filas"><div><span>Hoy</span><b>${expo == null ? "—" : expo < 100 ? `débil · carteras ${expo}%` : "sano · carteras 100%"}</b></div></div>`);
@@ -518,13 +541,19 @@ function esquema(D, enAcc) {
 }
 const TITULO = { "h-cuenta": "Mi cuenta", "h-act": "Sistema actual", "h-red": "Red viva", "h-spy": "Mercado (SPY)", "h-evol": "Evolución general",
   "h-eventos": "Crecimientos y podas", "h-areas": "Todas las áreas", "h-acciones": "Mis acciones", "h-carteras": "Carteras",
-  "h-historial": "Qué hizo", "h-mercado": "El mercado", "h-filtro": "Filtro de entrada", "h-redes": "Las 10 redes", "h-rebotes": "Rebotes" };
+  "h-historial": "Qué hizo", "h-como": "Cómo funciona", "h-mercado": "El mercado", "h-filtro": "Filtro de entrada", "h-redes": "Las 10 redes", "h-rebotes": "Rebotes" };
 function verHoja(t, html) { $("hoja-t").textContent = t; $("hoja-c").innerHTML = html; $("hoja").hidden = false; }
 $("hoja").onclick = e => { if (e.target.classList.contains("fondo") || e.target.classList.contains("asa")) $("hoja").hidden = true; };
 document.addEventListener("click", e => {
   if (!$("hoja").hidden) return;
   const ar = e.target.closest && e.target.closest("[data-area]");
   if (ar) return verHoja(corto(ar.dataset.area), (window._AREA || {})[ar.dataset.area] || "");
+  const ac = e.target.closest && e.target.closest("[data-acc]");
+  if (ac) { const x = (window._ACC || {})[ac.dataset.acc]; if (x) return verHoja(x.accion, `<div class="filas">
+    <div><span>Valor</span><b>${usd(x.valor)}</b></div><div><span>Gana / pierde</span><b class="${cls(x.ganancia)}">${usd(x.ganancia, 1)} (${pct(x.pct)})</b></div>
+    <div><span>Hoy</span><b class="${cls(x.hoy_pct)}">${pct(x.hoy_pct)}</b></div><div><span>Compré a</span><b>${usd(x.compra)}</b></div>
+    <div><span>Hoy vale</span><b>${usd(x.actual)}</b></div><div><span>Desde</span><b>${x.desde ? fdia(x.desde) : "—"}</b></div>
+    <div><span>En carteras</span><b>${(x.carteras || []).join(", ") || "rebotes"}</b></div></div>`); }
   if (e.target.closest && e.target.closest("#ver")) return verHoja("Mi cuenta", $("h-cuenta").innerHTML);
   const t = e.target.closest && e.target.closest("[data-hoja]");
   if (t) verHoja(TITULO[t.dataset.hoja] || "", $(t.dataset.hoja).innerHTML);
@@ -551,7 +580,7 @@ function grafico(H) {
       });
     }
   }
-  const W = Math.max(300, box.clientWidth || 600), Ht = Math.max(160, box.clientHeight || 230), m = { l: 44, r: 12, t: 14, b: 26 };
+  const W = Math.max(300, box.clientWidth || 600), Ht = Math.round(Math.min(Math.max(180, box.clientHeight || 230), Math.max(300, box.clientWidth || 600) * 0.75)), m = { l: 44, r: 12, t: 14, b: 26 };
   // eje con números redondos
   const rvv = rv ? rv.filter(v => v != null) : [];
   let lo = Math.min(0, ...c, ...k, ...rvv), hi = Math.max(0, ...c, ...k, ...rvv);
