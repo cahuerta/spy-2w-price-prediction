@@ -137,10 +137,33 @@
       <div class="aviso" id="m-desde"></div>
     </div>
     <h2>Mi cuenta vs el mercado (desde el inicio)</h2>
-    <div class="leyenda"><span><i style="background:var(--s1)"></i>Mi cuenta</span><span id="ley-red" hidden><i style="background:#f47230"></i>Red viva</span><span><i style="background:var(--text-2)"></i>El mercado (SPY)</span></div>
+    <div class="leyenda"><span><i style="background:var(--s1)"></i>Mi cuenta</span><span id="ley-red"><i style="background:#f47230"></i>Red viva</span><span><i style="background:var(--text-2)"></i>El mercado (SPY)</span></div>
     <div class="sub" style="margin-bottom:6px">Verde entre las líneas: le voy ganando. Rojo: voy perdiendo. Toca el gráfico para ver cada día.</div>
     <div id="graf"><div id="tip"></div></div>
     <details id="detalle"><summary>Ver detalle</summary><div class="filas" id="filas"></div></details>
+    <h2 style="margin-top:22px">La red viva por dentro</h2>
+    <div class="aviso" id="rv-desde" style="margin-top:0"></div>
+    <div class="rv-grid">
+      <div>
+        <h2>Su cerebro: <span id="rv-tot">—</span> neuronas</h2>
+        <div id="cerebro"></div>
+        <div class="leyenda-c"><span><i style="background:#14213d"></i>área</span><span><i style="background:#f47230"></i>creció esta semana</span><span><i style="background:#9a9ca4"></i>podó esta semana</span></div>
+        <div class="aviso">Cada área es una forma de pensar (los grandes inversores, el precio, la Fed y la economía, los eventos, las alertas). Las líneas naranjas son su conexión con la Decisión: más gruesa = esa área pesa más en lo que compra.</div>
+        <div class="evol">
+          <h2>Evolución general</h2>
+          <div class="bar"><i id="rv-barra"></i><b></b></div>
+          <div class="lbl"><span>0%</span><span id="rv-ac">—</span><span>100%</span></div>
+          <div class="aviso">Días que le ganó a SPY en sus últimos 20 días. La raya del medio es 50%: a la derecha va aprendiendo.</div>
+        </div>
+      </div>
+      <div>
+        <h2>Cuánto va creciendo cada área</h2>
+        <div id="rv-areas"></div>
+        <h2>Momentos de crecimiento y poda</h2>
+        <div id="rv-linea"></div>
+        <div id="rv-ev" class="sub"></div>
+      </div>
+    </div>
   </section>
 
   <section class="vista" id="v-acciones" hidden>
@@ -158,29 +181,6 @@
     <div class="sub-v" id="meses"></div>
     <div class="sub-v" id="bit" hidden></div>
   </section>
-  <section class="vista" id="v-redviva" hidden>
-    <div class="aviso" id="rv-desde" style="margin-top:0"></div>
-    <div class="rv-grid">
-      <div>
-        <h2>Su cerebro: <span id="rv-tot">—</span> neuronas</h2>
-        <div id="cerebro"></div>
-        <div class="leyenda-c"><span><i style="background:#14213d"></i>área</span><span><i style="background:#f47230"></i>creció esta semana</span><span><i style="background:#9a9ca4"></i>podó esta semana</span></div>
-        <div class="evol">
-          <h2>Evolución general</h2>
-          <div class="bar"><i id="rv-barra"></i><b></b></div>
-          <div class="lbl"><span>0%</span><span id="rv-ac">—</span><span>100%</span></div>
-          <div class="aviso">Días que le ganó a SPY en sus últimos 20 días. La raya del medio es 50%: a la derecha va aprendiendo.</div>
-        </div>
-      </div>
-      <div>
-        <h2>Cuánto va creciendo cada área</h2>
-        <div id="rv-areas"></div>
-        <h2>Momentos de crecimiento y poda</h2>
-        <div id="rv-linea"></div>
-        <div id="rv-ev" class="sub"></div>
-      </div>
-    </div>
-  </section>
 </main>
 
 <nav class="tabs">
@@ -188,7 +188,6 @@
   <button data-v="acciones"><span class="ic">💼</span>Acciones</button>
   <button data-v="carteras"><span class="ic">🗂️</span>Carteras</button>
   <button data-v="historial"><span class="ic">🗓️</span>Historial</button>
-  <button data-v="redviva"><span class="ic">🧠</span>Red viva</button>
 </nav>
 
 <script>
@@ -256,14 +255,15 @@ function pintarRed(R, D) {
   const hoyF = ult.fecha || "", hace7 = hoyF ? new Date(new Date(hoyF).getTime() - 7 * 864e5).toISOString().slice(0, 10) : "";
   const reciente = {};
   E.filter(e => e.fecha > hace7).forEach(e => reciente[e.area] = e.tipo === "poda" ? "poda" : "crece");
+  PESO = ult.peso || {};
   $("cerebro").innerHTML = dibujoCerebro(areas, ult.neuronas || {}, reciente);
   // cada área: sus neuronas en el tiempo, con las marcas de crecimiento y poda
   $("rv-areas").innerHTML = areas.map(a => {
     const serie = Hs.map(h => (h.neuronas || {})[a] || 0), n = serie[serie.length - 1] || 0;
     const cr = E.filter(e => e.area === a && e.tipo !== "poda").reduce((s, e) => s + e.n, 0);
     const po = E.filter(e => e.area === a && e.tipo === "poda").reduce((s, e) => s + e.n, 0);
-    return `<div class="area-f"><div class="nm">${corto(a)}<small>🌱 +${cr} · ✂️ −${po}</small></div>
-      ${miniArea(serie, Hs.map(h => h.fecha), E.filter(e => e.area === a))}<div class="n">${n}</div></div>`;
+    return `<div class="area-f"><div class="nm">${corto(a)}<small>${Hs.length ? `🌱 +${cr} · ✂️ −${po}` : "al nacer"}</small></div>
+      ${miniArea(serie, Hs.map(h => h.fecha), E.filter(e => e.area === a))}<div class="n">${Hs.length ? n : "—"}</div></div>`;
   }).join("");
   $("rv-linea").innerHTML = lineaEventos(Hs, E);
   const U = E.slice(-10).reverse();
@@ -272,6 +272,7 @@ function pintarRed(R, D) {
     : "Todavía no hay crecimientos ni podas.";
 }
 const corto = a => a.replace(" (precio y mercado)", "").replace(" (Munger invertido)", "").replace("Sociedad y economía", "Fed y economía");
+let PESO = {};
 function dibujoCerebro(areas, N, rec) {   // el mismo dibujo del cerebro artificial: vista lateral, la frente a la izquierda
   const W = 400, H = 344, P = (x, y) => `${(x * W).toFixed(1)} ${(y * H).toFixed(1)}`;
   const curvas = (pts, dx = 0, dy = 0) => { let d = "M" + P(pts[0][0] + dx, pts[0][1] + dy);
@@ -293,6 +294,11 @@ function dibujoCerebro(areas, N, rec) {   // el mismo dibujo del cerebro artific
     <path d="M${P(.24,.66)} C${P(.40,.58)} ${P(.55,.55)} ${P(.67,.46)}" stroke="${az}59" stroke-width="2.5" stroke-linecap="round" fill="none"/>
     <path d="M${P(.34,.45)} C${P(.40,.31)} ${P(.62,.29)} ${P(.68,.45)}" stroke="${az}73" stroke-width="2" stroke-dasharray="8 6" fill="none"/>
     <path d="${curvas(cort)}" fill="none" stroke="${az}" stroke-width="2.5"/>`;
+  const [dx, dy] = LUGAR["Decisión"], pmax = Math.max(0.0001, ...Object.values(PESO));
+  areas.filter(a => a !== "Decisión").forEach(a => {
+    const [x, y] = LUGAR[a] || [0.5, 0.9], w = PESO[a] == null ? 0.35 : PESO[a] / pmax;
+    s += `<line x1="${x * W}" y1="${y * H}" x2="${dx * W}" y2="${dy * H}" stroke="${na}" stroke-width="${1 + 5 * w}" stroke-opacity="${0.25 + 0.5 * w}"/>`;
+  });
   areas.forEach((a, i) => {
     const [x, y] = LUGAR[a] || [0.2 + 0.15 * (i % 4), 0.9];
     const n = N[a] || 0, r = W * (0.036 + 0.0045 * Math.log2(1 + n));
@@ -301,7 +307,7 @@ function dibujoCerebro(areas, N, rec) {   // el mismo dibujo del cerebro artific
       <animate attributeName="r" values="${r + 2};${r + 12};${r + 2}" dur="2.4s" repeatCount="indefinite"/>
       <animate attributeName="opacity" values=".7;0;.7" dur="2.4s" repeatCount="indefinite"/></circle>`;
     s += `<circle cx="${x * W}" cy="${y * H}" r="${r}" fill="${c}"/>
-      <text x="${x * W}" y="${y * H + 5}" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">${n}</text>
+      <text x="${x * W}" y="${y * H + 5}" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">${n || ""}</text>
       <text x="${x * W}" y="${y * H + r + 13}" text-anchor="middle" font-size="11.5" font-weight="600" fill="${az}"
         stroke="#ffffff" stroke-width="4" paint-order="stroke">${corto(a)}</text>`;
   });
@@ -333,13 +339,13 @@ Promise.all([fetch("red_viva.json?t=" + Date.now()).then(r => r.json()),
              fetch("datos.json?t=" + Date.now()).then(r => r.json()).catch(() => null)])
   .then(([R, D]) => pintarRed(R, D))
   .catch(() => {
-    // todavía no nace: se muestra cómo va a nacer (10 áreas con 16 neuronas cada una) y las mitades vacías
-    const areas = Object.keys(LUGAR), n0 = {};
-    areas.forEach(a => n0[a] = 16);
-    pintarRed({ areas, maximo: 16, eventos: [], curva: [], historia: [{ neuronas: n0, peso: {} }] }, null);
-    $("m-desde").textContent = $("rv-desde").textContent =
-      "La red viva todavía no nace. Cuando nazca, aquí se ve su mitad contra el sistema actual y contra SPY.";
-    $("rv-ev").textContent = "Todavía no hay crecimientos ni podas: empieza cuando nazca.";
+    // todavía no nace: se ve su arquitectura, sin números (al nacer aprende con toda la historia, no parte de cero)
+    pintarRed({ areas: Object.keys(LUGAR), eventos: [], curva: [], historia: [] }, null);
+    $("rv-tot").textContent = "—";
+    $("rv-desde").textContent = "";
+    $("m-desde").textContent =
+      "La red viva todavía no nace. Al nacer aprende con 10 años de historia y desde ahí suma lo de cada día: nunca parte de cero.";
+    $("rv-ev").textContent = "";
   });
 
 fetch("datos.json?t=" + Date.now()).then(r => r.json()).then(pintar).catch(() => {
