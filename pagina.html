@@ -120,8 +120,17 @@
 <main>
   <section class="vista" id="v-resumen">
     <div id="ver"></div>
+    <div id="mitades" hidden>
+      <h2>Las dos mitades contra el mercado</h2>
+      <div class="rv-tres">
+        <div><div class="k">Sistema actual</div><div class="v" id="m-act">—</div></div>
+        <div><div class="k">Red viva</div><div class="v" id="m-red">—</div></div>
+        <div><div class="k">Mercado (SPY)</div><div class="v" id="m-spy">—</div></div>
+      </div>
+      <div class="aviso" id="m-desde"></div>
+    </div>
     <h2>Mi cuenta vs el mercado (desde el inicio)</h2>
-    <div class="leyenda"><span><i style="background:var(--s1)"></i>Mi cuenta</span><span><i style="background:var(--text-2)"></i>El mercado (SPY)</span></div>
+    <div class="leyenda"><span><i style="background:var(--s1)"></i>Mi cuenta</span><span id="ley-red" hidden><i style="background:#f47230"></i>Red viva</span><span><i style="background:var(--text-2)"></i>El mercado (SPY)</span></div>
     <div class="sub" style="margin-bottom:6px">Verde entre las líneas: le voy ganando. Rojo: voy perdiendo. Toca el gráfico para ver cada día.</div>
     <div id="graf"><div id="tip"></div></div>
     <details id="detalle"><summary>Ver detalle</summary><div class="filas" id="filas"></div></details>
@@ -212,6 +221,7 @@ const LUGAR = {   // dónde va cada área en el dibujo del cerebro (vista latera
   "Eventos": [0.46, 0.66], "Alertas (Munger invertido)": [0.30, 0.68], "Sociedad y economía": [0.64, 0.66]
 };
 function pintarRed(R, D) {
+  window._RV = Object.assign({}, R, { desde: (D && D.red_viva_desde) || null });
   const C = R.curva || [];
   const desde = (D && D.red_viva_desde) || null;
   const tramo = desde ? C.filter(x => x.fecha >= desde) : C.filter(x => x.fecha > (R.nacio || ""));
@@ -225,9 +235,11 @@ function pintarRed(R, D) {
       rAct = desde ? ((rc - 0.5 * rRed / 100) / 0.5) * 100 : rc * 100;
     }
   }
-  [["rv-act", rAct], ["rv-red", rRed], ["rv-spy", rSpy]].forEach(([id, v]) => { $(id).textContent = pct(v); $(id).className = "v " + cls(v - (rSpy || 0)); });
-  $("rv-spy").className = "v";
-  $("rv-desde").textContent = tramo.length ? `Desde el ${fdia(tramo[0].fecha)} (${tramo.length} días).` +
+  [["rv-act", rAct], ["rv-red", rRed], ["rv-spy", rSpy], ["m-act", rAct], ["m-red", rRed], ["m-spy", rSpy]].forEach(([id, v]) => {
+    $(id).textContent = pct(v); $(id).className = "v " + cls(v - (rSpy || 0)); });
+  $("rv-spy").className = "v"; $("m-spy").className = "v";
+  if (tramo.length) { $("mitades").hidden = false; $("ley-red").hidden = false; if (window._H) grafico(window._H); }
+  $("m-desde").textContent = $("rv-desde").textContent = tramo.length ? `Desde el ${fdia(tramo[0].fecha)} (${tramo.length} días).` +
     (desde ? "" : " La red viva todavía no maneja dinero: es lo que habría ganado.") : "La red viva todavía no empieza.";
   const u = C.slice(-20), ac = u.length ? u.filter(x => x.red > x.spy).length / u.length * 100 : null;
   $("rv-barra").style.width = (ac || 0) + "%";
@@ -380,9 +392,25 @@ function grafico(H) {
   box.querySelectorAll("svg,.vacio").forEach(n => n.remove());
   if (H.length < 2) { box.insertAdjacentHTML("beforeend", `<div class="vacio">El gráfico aparece desde el segundo día.</div>`); return; }
   const c = H.map(h => (h.cuenta / h.aportes - 1) * 100), k = H.map(h => (h.spy / h.aportes - 1) * 100);
+  // la red viva: lo que lleva su mitad, desde el día en que empezó (parte en la misma altura que la cuenta)
+  let rv = null;
+  const C = (window._RV && window._RV.curva) || [];
+  if (C.length) {
+    const ini = window._RV.desde || window._RV.nacio || C[0].fecha;
+    const i0 = H.findIndex(h => h.f >= ini);
+    if (i0 >= 0) {
+      const mapa = {}; C.forEach(x => mapa[x.fecha] = x.red);
+      let acc = 1; rv = H.map((h, i) => {
+        if (i < i0) return null;
+        if (i > i0 && mapa[h.f] != null) acc *= 1 + mapa[h.f];
+        return ((1 + c[i0] / 100) * acc - 1) * 100;
+      });
+    }
+  }
   const W = Math.max(300, box.clientWidth || 600), Ht = 230, m = { l: 44, r: 12, t: 14, b: 26 };
   // eje con números redondos
-  let lo = Math.min(0, ...c, ...k), hi = Math.max(0, ...c, ...k);
+  const rvv = rv ? rv.filter(v => v != null) : [];
+  let lo = Math.min(0, ...c, ...k, ...rvv), hi = Math.max(0, ...c, ...k, ...rvv);
   const rango = Math.max(hi - lo, 2), crudo = rango / 4;
   const paso = [0.5, 1, 2, 2.5, 5, 10, 20, 25, 50].find(p => p >= crudo) || 100;
   lo = Math.floor(lo / paso) * paso; hi = Math.ceil(hi / paso) * paso;
@@ -414,6 +442,7 @@ function grafico(H) {
     ${relleno}
     <path d="${linea(k)}" fill="none" stroke="var(--text-2)" stroke-width="2" stroke-linejoin="round"/>
     <path d="${linea(c)}" fill="none" stroke="var(--s1)" stroke-width="2.5" stroke-linejoin="round"/>
+    ${rv ? `<path d="${rv.map((v, i) => v == null ? "" : `${i && rv[i - 1] != null ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("")}" fill="none" stroke="#f47230" stroke-width="2.5" stroke-linejoin="round"/>` : ""}
     ${puntos(k, "var(--text-2)")}${puntos(c, "var(--s1)")}
     <line id="cx" y1="${m.t}" y2="${Ht - m.b}" stroke="var(--text-2)" stroke-width="1" visibility="hidden"/>
   </svg>`);
