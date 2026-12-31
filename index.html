@@ -141,7 +141,24 @@
     <div class="sub" style="margin-bottom:6px">Verde entre las líneas: le voy ganando. Rojo: voy perdiendo. Toca el gráfico para ver cada día.</div>
     <div id="graf"><div id="tip"></div></div>
     <details id="detalle"><summary>Ver detalle</summary><div class="filas" id="filas"></div></details>
-    <h2 style="margin-top:22px">La red viva por dentro</h2>
+  </section>
+
+  <section class="vista" id="v-acciones" hidden>
+    <div class="seg"><button data-sub="pos" class="on">Tengo hoy</button><button data-sub="cerr">Vendidas</button></div>
+    <div class="sub-v" id="pos"></div>
+    <div class="sub-v" id="cerr" hidden></div>
+  </section>
+
+  <section class="vista" id="v-carteras" hidden>
+    <div id="carts"></div>
+  </section>
+
+  <section class="vista" id="v-historial" hidden>
+    <div class="seg"><button data-sub="meses" class="on">Por mes</button><button data-sub="bit">Qué hizo cada día</button></div>
+    <div class="sub-v" id="meses"></div>
+    <div class="sub-v" id="bit" hidden></div>
+  </section>
+  <section class="vista" id="v-redviva" hidden>
     <div class="aviso" id="rv-desde" style="margin-top:0"></div>
     <div class="rv-grid">
       <div>
@@ -165,22 +182,6 @@
       </div>
     </div>
   </section>
-
-  <section class="vista" id="v-acciones" hidden>
-    <div class="seg"><button data-sub="pos" class="on">Tengo hoy</button><button data-sub="cerr">Vendidas</button></div>
-    <div class="sub-v" id="pos"></div>
-    <div class="sub-v" id="cerr" hidden></div>
-  </section>
-
-  <section class="vista" id="v-carteras" hidden>
-    <div id="carts"></div>
-  </section>
-
-  <section class="vista" id="v-historial" hidden>
-    <div class="seg"><button data-sub="meses" class="on">Por mes</button><button data-sub="bit">Qué hizo cada día</button></div>
-    <div class="sub-v" id="meses"></div>
-    <div class="sub-v" id="bit" hidden></div>
-  </section>
 </main>
 
 <nav class="tabs">
@@ -188,6 +189,7 @@
   <button data-v="acciones"><span class="ic">💼</span>Acciones</button>
   <button data-v="carteras"><span class="ic">🗂️</span>Carteras</button>
   <button data-v="historial"><span class="ic">🗓️</span>Historial</button>
+  <button data-v="redviva"><span class="ic">🧠</span>Red viva</button>
 </nav>
 
 <script>
