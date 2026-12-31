@@ -1428,8 +1428,8 @@ def cuenta_red_decide(S1):
 
 
 def expandir_red(net, nf, H, hid_nuevo):
-    """La red crece sin límite: cuando un área ya usa todo su espacio, toda la red se agranda (más neuronas
-    posibles por área) conservando exactamente lo que ya sabe. Las conexiones nuevas parten casi en cero."""
+    """La red crece sin límite: cuando un área ya usa todo su espacio, se le hace lugar a las neuronas que nacen,
+    conservando lo que ya sabe. Las conexiones nuevas parten casi en cero."""
     import torch
     nuevo = crear_red_bloque(nf, H, hid=hid_nuevo, n_precio=NF_PRECIO, grupos=GRUPOS, grafo=GRAFO)
     viejo, nd = net.state_dict(), nuevo.state_dict()
@@ -1622,11 +1622,11 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
                 a = int(np.argmax(g))                                 # el área que más usa
                 for aa in (a, len(areas) - 1):                        # y el área de decisión
                     if not (net.vivas[aa].numpy() == 0).any():
-                        # sin límite: si el área ya está llena, toda la red se agranda al doble y sigue creciendo
+                        # sin límite: si el área ya está llena, se le hace espacio solo para las 4 neuronas que nacen
                         h_ = net.vivas.shape[1]
-                        net = expandir_red(net, nf, Y.shape[2], h_ * 2)
+                        net = expandir_red(net, nf, Y.shape[2], h_ + 4)
                         opt = torch.optim.Adam(list(net.parameters()) + [tengo_peso], lr=LR, weight_decay=1e-4)
-                        eventos.append({"fecha": fecha, "tipo": "agranda", "area": "toda la red", "n": int(h_)})
+                        eventos.append({"fecha": fecha, "tipo": "espacio", "area": "toda la red", "n": 4})
                     muertas = np.where(net.vivas[aa].numpy() == 0)[0][:4]
                     if len(muertas):
                         net.vivas[aa, muertas] = 1.0
