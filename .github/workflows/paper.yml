@@ -64,6 +64,7 @@ jobs:
         if: always()
         run: |
           cp pagina.html registro/index.html
+          cp red_viva.json registro/red_viva.json 2>/dev/null || true
           touch registro/.nojekyll
           cd registro
           git config user.name "paper-bot"

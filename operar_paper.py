@@ -542,6 +542,8 @@ def publicar_registro():
         bit["rebotes"] = REG.get("rebotes", [])
     if REG.get("modelo"):
         bit["modelo"] = REG["modelo"]
+    if REG.get("red_viva") and REG.get("rotaciones_ok") and not bit.get("red_viva_desde"):
+        bit["red_viva_desde"] = hoy                      # desde aquí la cuenta es 50% actual + 50% red viva
     if REG.get("rotaciones_ok") and REG.get("ult"):      # cada cartera queda al día con su última rotación
         bit["rotaciones"] = dict(REG["ult"])
 
@@ -652,6 +654,7 @@ def publicar_registro():
              "efectivo": round(float(cuenta.cash), 2), "realizada": round(realizada, 2),
              "carteras": bit["carteras"], "carteras_desde": bit.get("carteras_desde"), "proxima": proxima,
              "rebotes": bit.get("rebotes", []), "uso_efectivo": USO_EFECTIVO,
+             "red_viva_desde": bit.get("red_viva_desde"),
              "historia": historia, "posiciones": posiciones, "cerradas": cerradas[::-1],
              "bitacora": [dict(f=d, **v) for d, v in sorted(bit["dias"].items(), reverse=True)]}
     with open(os.path.join(CARPETA, "datos.json"), "w") as f:

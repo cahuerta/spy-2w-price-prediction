@@ -67,6 +67,20 @@ def main():
     d["hoy"] = {"fecha": str(fechas[-1].date()), "spy": round(float(w_hoy[-1]), 4),
                 "acciones": {tk[i]: round(float(w_hoy[i]), 5) for i in orden if w_hoy[i] >= 0.001}}
     d["actualizado"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    # curva de su mitad: lo que habría ganado cada día con sus propias decisiones (con comisiones), contra SPY
+    curva = d.get("curva", [])
+    ult_c = curva[-1]["fecha"] if curva else str(fechas[p0].date())
+    Rn = np.nan_to_num(R)
+    giro = np.r_[0.0, np.abs(np.diff(W, axis=0)).sum(1)]
+    for t in range(max(p0 - 1, 1), T - 2):
+        f_ = str(fechas[t + 2].date())
+        if f_ <= ult_c:
+            continue
+        r_red = float((W[t, :-1] * Rn[t + 2]).sum() + W[t, -1] * spyR[t + 2] - 5e-4 * giro[t])
+        curva.append({"fecha": f_, "red": round(r_red, 6), "spy": round(float(spyR[t + 2]), 6)})
+    d["curva"] = curva[-1500:]
+    if a.nacer or "nacio" not in d:
+        d["nacio"] = str(fechas[-1].date())
     json.dump(d, open(PAGINA, "w"), ensure_ascii=False)
 
 
