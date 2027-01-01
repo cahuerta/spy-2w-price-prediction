@@ -92,6 +92,8 @@ HISTORICO = False           # sumar las que salieron del S&P 500 (quebraron, fue
 DISPONIBLE = None           # [días, acciones] la acción existía ese día (tenía precio propio)
 ESTADO_RED = None           # estado de la red continua al terminar (para que siga viviendo al día siguiente)
 CONTINUA = False            # una sola red que nace una vez y aprende día a día (--continua)
+MODO_CONTINUA = "normal"    # para buscar qué falla: normal / sin-jardinera (aprende a diario, sin podar ni crecer) /
+                            # congelada (solo aprende al nacer: muestra si aprender cada día ayuda o daña)
 NEURONAS = 32               # tamaño de la red (neuronas por capa); --neuronas para darle más
 RED_DECIDE = False          # una sola red decide todo cada día: qué acciones, cuánto en cada una y cuánto en SPY;
                             # sin filtros ni números fijos; su nota: ganarle a SPY cada día, con comisiones (--red-decide)
@@ -1703,6 +1705,8 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
             W[t] = pesos(np.array([t]), torch.from_numpy(W[t - 1]))[0].numpy()
         conocido = t - 2                                           # último día con algún resultado conocido
         # de día: aprende de lo reciente (en los plazos que ya se conocen)
+        if MODO_CONTINUA == "congelada":
+            continue
         perdidas.append(aprender(np.arange(conocido - bloque + 1, conocido + 1), hoy=t))
         # el hipocampo guarda el recuerdo de hace 21 días, ya con su resultado: un acierto o un error grande
         # (o un día de caída del mercado) es un recuerdo importante
@@ -1721,12 +1725,13 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
                 else:
                     i0 = int(rng.integers(w0 + 1, conocido - bloque + 1))
                 aprender(np.arange(i0, i0 + bloque), hoy=t)
-        if (t - p0) % cada_noche == cada_noche - 1:
+        if (t - p0) % cada_noche == cada_noche - 1 and MODO_CONTINUA == "normal":
             noche(t)
         if (t - p0) % 250 == 0:
             print(f"  red continua: día {t - p0} de {fin - p0}, {time.time() - t0:.0f}s, "
                   f"valora lo que tiene: {float(tengo_peso.detach()):+.2f}", flush=True)
-    noche(fin)
+    if MODO_CONTINUA == "normal":
+        noche(fin)
     try:
         with open(archivo, "w") as fh:
             json.dump({"areas": areas, "maximo": int(net.vivas.shape[1]), "eventos": eventos, "historia": historia,
@@ -2203,6 +2208,7 @@ def crear_parser():
                     help="rico = el mejor inversionista (crecer sin quebrar); spy = ganarle a SPY cada día")
     ap.add_argument("--historico", action="store_true",
                     help="sumar las acciones que salieron del S&P 500 en estos años, para aprender de sus fracasos")
+    ap.add_argument("--modo-continua", default="normal", choices=["normal", "sin-jardinera", "congelada"])
     ap.add_argument("--continua", action="store_true",
                     help="una sola red que nace una vez y aprende cada día (sabe lo que tiene y aprende de sus errores)")
     ap.add_argument("--neuronas", type=int, default=32, help="neuronas por capa de la red (más = puede aprender más)")
@@ -2279,6 +2285,8 @@ def preparar(args):
     NEURONAS = getattr(args, "neuronas", 32)
     global CONTINUA
     CONTINUA = getattr(args, "continua", False)
+    global MODO_CONTINUA
+    MODO_CONTINUA = getattr(args, "modo_continua", "normal")
     global HISTORICO
     HISTORICO = getattr(args, "historico", False)
     global OBJ_CONTINUA
