@@ -964,6 +964,84 @@
     1
    ],
    "motivo": "rota la cartera 1 + rebotes: rota la parte 2"
+  },
+  "2027-01-01": {
+   "ordenes": [
+    {
+     "accion": "VICR",
+     "lado": "venta",
+     "monto": 1661.66,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 3"
+    },
+    {
+     "accion": "MTSI",
+     "lado": "venta",
+     "monto": 1642.37,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 3"
+    },
+    {
+     "accion": "STX",
+     "lado": "venta",
+     "monto": 1623.0,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 3"
+    },
+    {
+     "accion": "TER",
+     "lado": "venta",
+     "monto": 1621.73,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 3"
+    },
+    {
+     "accion": "WDC",
+     "lado": "venta",
+     "monto": 1603.38,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 3"
+    },
+    {
+     "accion": "TTMI",
+     "lado": "compra",
+     "monto": 1502.44,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 3"
+    },
+    {
+     "accion": "LSCC",
+     "lado": "compra",
+     "monto": 1605.02,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 3"
+    },
+    {
+     "accion": "LITE",
+     "lado": "compra",
+     "monto": 1649.47,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 3"
+    },
+    {
+     "accion": "COHR",
+     "lado": "compra",
+     "monto": 1658.74,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 3"
+    },
+    {
+     "accion": "PDFS",
+     "lado": "compra",
+     "monto": 1662.96,
+     "tipo": "ajustar",
+     "motivo": "rebotes: rota la parte 3"
+    }
+   ],
+   "dia": 22,
+   "expo": 0.5,
+   "rota_hoy": [],
+   "motivo": "rebotes: rota la parte 3"
   }
  },
  "carteras": [
@@ -1938,7 +2016,7 @@
    "precio": 65.79
   }
  },
- "carteras_desde": "2026-12-31",
+ "carteras_desde": "2027-01-01",
  "modelo": "2026-09-23",
  "rotaciones": {
   "0": 21,
@@ -1972,14 +2050,14 @@
   },
   {
    "p": 3,
-   "n": 17,
-   "datos": "2026-12-23",
+   "n": 22,
+   "datos": "2026-12-31",
    "acciones": [
-    "STX",
-    "MTSI",
-    "TER",
-    "WDC",
-    "VICR"
+    "TTMI",
+    "COHR",
+    "LSCC",
+    "LITE",
+    "PDFS"
    ]
   },
   {
