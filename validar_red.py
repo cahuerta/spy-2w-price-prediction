@@ -1559,7 +1559,7 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
                 return aprender.__wrapped__(d, hoy, False, medir=True)
         return aprender.__wrapped__(d, hoy, True)
 
-    def _aprender(d, hoy=None, paso=True, medir=False):
+    def _aprender(d, hoy=None, paso=True, medir=False, devolver_tensor=False):
         net.train() if paso else None
         hoy = T + 999 if hoy is None else hoy
         w_ant = torch.from_numpy(W[d[0] - 1])
@@ -1581,7 +1581,7 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
                 pe = pe[vale]
                 notas.append(-pe.mean() / (torch.relu(-pe).pow(2).mean().sqrt() + 1e-4))
         if not notas:
-            return 0.0
+            return None if devolver_tensor else 0.0
         loss = torch.stack(notas).mean()
         if objetivo == "rico" and bool(((d + 2) < hoy).all()):
             ra = torch.from_numpy(Rs[d + 2])
@@ -1590,6 +1590,8 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
             cap = torch.cumsum(torch.log1p(ret.clamp(min=-0.9)), 0)
             caida = torch.exp(cap) / torch.exp(torch.cummax(cap, 0).values) - 1
             loss = loss + 5.0 * (-caida).mean() * 100                # las caídas fuertes se castigan
+        if devolver_tensor:
+            return loss
         if not medir:
             opt.zero_grad(); loss.backward(); opt.step()
         return float(loss.detach())
@@ -1605,91 +1607,92 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
     fin = tr_list[-1][1]
     t0 = time.time()
 
-    # LA JARDINERA: otra red que revisa todos los días cada área y decide ella sola si podar, dejar igual o
-    # crecer. Aprende si la red está aprendiendo: al día siguiente mide si la red se equivoca menos en los mismos
-    # días que revisó; si sus decisiones hacen que se equivoque menos, las repite; si no, las deja.
+    # LA JARDINERA: otra red que revisa todos los días cada área y decide ella sola si podar, dejar igual o crecer.
+    # Cada noche la red le muestra, área por área, lo que de verdad pasaría con cada opción: cuánto se equivocaría
+    # menos o más si se quita cada neurona (la que no sirve no cambia nada o hasta mejora) y si se agregan
+    # neuronas nuevas (dónde faltan). Eso se mide con la propia red en los días ya conocidos (su gradiente),
+    # no con el ruido del mercado. La jardinera aprende de eso noche a noche, área por área, y decide.
     CAMBIOS = [0, -1, -4, 1, 4]                                   # dejar igual, podar 1 o 4, crecer 1 o 4
-    jard = torch.nn.Sequential(torch.nn.Linear(7, 24), torch.nn.Tanh(), torch.nn.Linear(24, len(CAMBIOS)))
+    jard = torch.nn.Sequential(torch.nn.Linear(8, 24), torch.nn.Tanh(), torch.nn.Linear(24, len(CAMBIOS)))
     with torch.no_grad():
         jard[2].weight.zero_(); jard[2].bias.zero_()             # nace sin saber nada: no cambia hasta que aprende
     opt_j = torch.optim.Adam(jard.parameters(), lr=3e-3)
-    pendientes, premios, ultimo_cambio, errores = [], [], {}, []
-    if estado is not None and "jardinera" in estado:
+    ultimo_cambio = {}
+    if estado is not None and "jardinera" in estado and estado["jardinera"]["0.weight"].shape[1] == 8:
         jard.load_state_dict(estado["jardinera"])
         try:
             opt_j.load_state_dict(estado["opt_jardinera"])
         except Exception:  # noqa: BLE001
             pass
-        premios = list(estado.get("premios_jardinera", []))
+
+    def efecto_neuronas(d, hoy):
+        """Para cada neurona (viva o por nacer) de cada área: cuánto cambiaría el error de la red si se prende o se
+        apaga. Sale del gradiente del error respecto a cada neurona, en días cuyo resultado ya se conoce."""
+        vivas0 = net.vivas
+        net.vivas = vivas0.clone().requires_grad_(True)
+        net.eval()
+        with torch.enable_grad():
+            err = aprender.__wrapped__(d, hoy, False, medir=True, devolver_tensor=True)
+            gr = torch.autograd.grad(err, net.vivas, allow_unused=True)[0] if err is not None else None
+        net.vivas = vivas0
+        opt.zero_grad()
+        return (np.zeros(tuple(vivas0.shape)) if gr is None else gr.numpy()), (0.0 if err is None else float(err))
 
     def noche(t):
-        """Cada noche la jardinera mira cada área y decide; y aprende de lo que decidió ayer."""
         nonlocal net, opt
         fecha = str(fechas[t].date()) if fechas is not None else str(t)
         g = net.gate_prom.numpy() if net.gate_prom is not None else np.ones(len(areas) - 1) / (len(areas) - 1)
-        hoy_d = np.arange(t - 2 - bloque + 1, t - 2 + 1)
-        # 1) ¿la red aprendió desde ayer? se mide en los mismos días que revisó ayer
-        for x in list(pendientes):
-            pendientes.remove(x)
-            d_, e_antes, feats, acc = x
-            e_ahora = aprender(d_, hoy=t, solo_medir=True)
-            premio = e_antes - e_ahora                            # positivo: se equivoca menos = aprendió
-            base = float(np.mean(premios)) if premios else 0.0   # lo que aprende un día cualquiera
-            premios.append(premio)
-            lp = torch.log_softmax(jard(torch.from_numpy(feats)), dim=1)
-            loss_j = -((premio - base) * lp[torch.arange(len(acc)), torch.from_numpy(acc)]).mean()
-            opt_j.zero_grad(); loss_j.backward(); opt_j.step()
-        e_hoy = aprender(hoy_d, hoy=t, solo_medir=True)
-        errores.append(e_hoy)
-        # 2) decide hoy, área por área
-        st = net.ultimo_st
-        act = st.abs().mean(dim=(0, 1)).numpy() if st is not None else None
-
-        def actv(a, viv):                                         # actividad de esas neuronas (las recién nacidas: 0)
-            if act is None or a >= act.shape[0]:
-                return np.zeros(len(viv))
-            fila = np.r_[act[a], np.zeros(max(0, int(viv.max(initial=0)) + 1 - act.shape[1]))]
-            return fila[viv]
-        aprendio = premios[-1] if premios else 0.0               # cuánto aprendió la red desde ayer
-        feats = []
+        G, err = efecto_neuronas(np.arange(t - 2 - bloque + 1, t - 2 + 1), t)
+        V = net.vivas.numpy()
+        # lo que pasaría con cada opción en cada área (positivo = se equivoca menos)
+        #  apagar una neurona viva baja la máscara de 1 a 0: el error cambia en -G  -> beneficio = +G
+        #  prender una por nacer la sube de 0 a 1: el error cambia en +G           -> beneficio = -G
+        benef, feats, orden_poda, orden_crece = [], [], [], []
+        escala = float(np.abs(G).mean()) + 1e-12
         for a in range(len(areas)):
-            viv = np.where(net.vivas[a].numpy() > 0)[0]
-            if act is not None and a < act.shape[0] and len(viv):
-                ia = actv(a, viv); m_ = float(ia.mean())
-                flojas = 1.0 - float(ia.min() / (m_ + 1e-9))        # cuánto menos trabaja la neurona más floja
-            else:
-                m_, flojas = 0.0, 0.0
+            viv = np.where(V[a] > 0)[0]; mue = np.where(V[a] == 0)[0]
+            bp = np.sort(G[a, viv])[::-1]; op = viv[np.argsort(-G[a, viv])]
+            bc = np.sort(-G[a, mue])[::-1]; oc = mue[np.argsort(G[a, mue])]
+            orden_poda.append(op); orden_crece.append(oc)
+            b = [0.0,
+                 float(bp[:1].sum()) if len(viv) > 1 else -np.inf,
+                 float(bp[:min(4, len(viv) - 1)].sum()) if len(viv) > 1 else -np.inf,
+                 float(bc[:1].sum()) if len(mue) else -np.inf,
+                 float(bc[:4].sum()) if len(mue) >= 4 else -np.inf]
+            benef.append(b)
             peso = float(g[a]) * (len(areas) - 1) if a < len(areas) - 1 else 1.0
-            feats.append([np.tanh(m_), flojas, peso, np.log2(1 + len(viv)) / 7, np.tanh(aprendio * 10),
-                          np.tanh(e_hoy), np.tanh((t - ultimo_cambio.get(a, p0)) / 250)])
-        feats = np.array(feats, dtype=np.float32)
+            fin_ = lambda v: float(np.tanh(v / escala)) if np.isfinite(v) else -1.0
+            feats.append([fin_(b[1]), fin_(b[2]), fin_(b[3]), fin_(b[4]), peso, np.log2(1 + len(viv)) / 7,
+                          np.tanh(err), np.tanh((t - ultimo_cambio.get(a, p0)) / 250)])
+        feats = torch.tensor(feats, dtype=torch.float32)
+        benef = np.array(benef)
+        # aprende: en cada área, la mejor opción es la que más baja el error (si ninguna lo baja, dejar igual)
+        mejor = torch.from_numpy(np.argmax(benef, axis=1))
+        posible = torch.from_numpy(np.isfinite(benef))
+        lg = jard(feats).masked_fill(~posible, -1e9)
+        loss_j = torch.nn.functional.cross_entropy(lg, mejor)
+        opt_j.zero_grad(); loss_j.backward(); opt_j.step()
+        # decide ella, con todo lo que ha aprendido
         with torch.no_grad():
-            acc = jard(torch.from_numpy(feats)).argmax(1).numpy()  # lo que ella cree mejor (sin azar)
-        pendientes.append((hoy_d, e_hoy, feats, acc))
+            acc = jard(feats).masked_fill(~posible, -1e9).argmax(1).numpy()
+        necesita = 0
         with torch.no_grad():
             for a, k in enumerate(acc):
                 c = CAMBIOS[int(k)]
-                if c == 0:
-                    continue
-                viv = np.where(net.vivas[a].numpy() > 0)[0]
                 if c < 0:
-                    q = min(-c, len(viv) - 1)                    # nunca deja un área sin neuronas
-                    if q <= 0:
-                        continue
-                    orden = viv[np.argsort(actv(a, viv))]
-                    net.vivas[a, orden[:q]] = 0.0
+                    q = -c
+                    net.vivas[a, torch.from_numpy(orden_poda[a][:q])] = 0.0
                     eventos.append({"fecha": fecha, "tipo": "poda", "area": areas[a], "n": int(q)})
-                else:
-                    muertas = np.where(net.vivas[a].numpy() == 0)[0]
-                    if len(muertas) < c:                         # sin límite: si no hay espacio, se hace
-                        h_ = net.vivas.shape[1]
-                        falta = c - len(muertas)
-                        net = expandir_red(net, nf, Y.shape[2], h_ + -(-falta // 4) * 4)  # de a 4 (la atención lo pide)
-                        opt = torch.optim.Adam(list(net.parameters()) + [tengo_peso], lr=LR, weight_decay=1e-4)
-                        muertas = np.where(net.vivas[a].numpy() == 0)[0]
-                    net.vivas[a, muertas[:c]] = 1.0
+                    ultimo_cambio[a] = t
+                elif c > 0:
+                    net.vivas[a, torch.from_numpy(orden_crece[a][:c])] = 1.0
                     eventos.append({"fecha": fecha, "tipo": "crece", "area": areas[a], "n": int(c)})
-                ultimo_cambio[a] = t
+                    ultimo_cambio[a] = t
+                necesita = max(necesita, 4 - int((net.vivas[a] == 0).sum()))
+        if necesita > 0:                                          # sin límite: siempre hay lugar para que nazcan
+            h_ = net.vivas.shape[1]
+            net = expandir_red(net, nf, Y.shape[2], h_ + -(-necesita // 4) * 4)
+            opt = torch.optim.Adam(list(net.parameters()) + [tengo_peso], lr=LR, weight_decay=1e-4)
         if (t - p0) % 5 == 0:
             historia.append({"fecha": fecha, "neuronas": {areas[a]: int(net.vivas[a].sum()) for a in range(len(areas))},
                              "peso": {areas[a]: round(float(g[a]), 3) for a in range(len(areas) - 1)}})
@@ -1742,7 +1745,7 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
                                         columns=[tickers[i] for i in sel] + ["SPY"]),
                       "ultimo": fe[fin], "areas": areas, "nf": nf, "objetivo": objetivo,
                       "hid": int(net.vivas.shape[1]),
-                      "jardinera": jard.state_dict(), "opt_jardinera": opt_j.state_dict(), "premios_jardinera": premios[-2000:]}
+                      "jardinera": jard.state_dict(), "opt_jardinera": opt_j.state_dict(), }
     Wf = np.zeros((T, N + 1), dtype=np.float32)
     Wf[:, sel] = W[:, :-1]
     Wf[:, -1] = W[:, -1]
