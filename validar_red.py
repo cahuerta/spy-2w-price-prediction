@@ -1609,23 +1609,36 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
     fin = tr_list[-1][1]
     t0 = time.time()
 
-    # LA JARDINERA: otra red que revisa todos los días cada área y decide ella sola si podar, dejar igual o crecer.
-    # Cada noche la red le muestra, área por área, lo que de verdad pasaría con cada opción: cuánto se equivocaría
-    # menos o más si se quita cada neurona (la que no sirve no cambia nada o hasta mejora) y si se agregan
-    # neuronas nuevas (dónde faltan). Eso se mide con la propia red en los días ya conocidos (su gradiente),
-    # no con el ruido del mercado. La jardinera aprende de eso noche a noche, área por área, y decide.
-    CAMBIOS = [0, -1, -4, 1, 4]                                   # dejar igual, podar 1 o 4, crecer 1 o 4
-    jard = torch.nn.Sequential(torch.nn.Linear(8, 24), torch.nn.Tanh(), torch.nn.Linear(24, len(CAMBIOS)))
+    # EL ÁREA DE APRENDIZAJE: decide podas y crecimientos mirando la historia de cada neurona desde que nació.
+    # Cada noche la red mide, neurona por neurona, cuánto ayuda (cuánto más se equivocaría sin ella) y, para las que
+    # están por nacer, cuánto ayudarían. Eso se suma en la historia de cada una. El área aprende sola cuánto se
+    # puede confiar en una historia corta: compara lo que mostraba una neurona de joven con lo que terminó
+    # mostrando de vieja. Poda solo a las que, con lo aprendido, no van a servir, y hace nacer a las que sí.
+    A_, H_ = net.vivas.shape
+    reg = {"n": np.zeros((A_, H_)), "s1": np.zeros((A_, H_)), "s2": np.zeros((A_, H_))}
+    fotos = [[{} for _ in range(H_)] for _ in range(A_)]           # lo que mostraba cada neurona a los 1, 2, 4, 8... días
+    escala_hist = []
+    juez = torch.nn.Sequential(torch.nn.Linear(3, 16), torch.nn.Tanh(), torch.nn.Linear(16, 1))
     with torch.no_grad():
-        jard[2].weight.zero_(); jard[2].bias.zero_()             # nace sin saber nada: no cambia hasta que aprende
-    opt_j = torch.optim.Adam(jard.parameters(), lr=3e-3)
+        juez[2].weight.zero_(); juez[2].bias.zero_()             # nace sin saber nada: no poda ni hace crecer hasta que aprende
+    opt_juez = torch.optim.Adam(juez.parameters(), lr=3e-3)
     ultimo_cambio = {}
-    if estado is not None and "jardinera" in estado and estado["jardinera"]["0.weight"].shape[1] == 8:
-        jard.load_state_dict(estado["jardinera"])
-        try:
-            opt_j.load_state_dict(estado["opt_jardinera"])
-        except Exception:  # noqa: BLE001
-            pass
+    if estado is not None and "area_aprendizaje" in estado:
+        e_ = estado["area_aprendizaje"]
+        juez.load_state_dict(e_["juez"]); reg = {k: np.array(v) for k, v in e_["reg"].items()}
+        fotos = e_["fotos"]; escala_hist = list(e_["escala"])
+
+    def crecer_registros(h_nuevo):
+        nonlocal fotos
+        for k in reg:
+            reg[k] = np.pad(reg[k], ((0, 0), (0, h_nuevo - reg[k].shape[1])))
+        for fa in fotos:
+            fa.extend({} for _ in range(h_nuevo - len(fa)))
+
+    def resumen(n, s1, s2, esc):                                  # lo que muestra una historia: promedio, duda, edad
+        m = s1 / np.maximum(n, 1)
+        sd = np.sqrt(np.maximum(s2 / np.maximum(n, 1) - m ** 2, 0)) / np.sqrt(np.maximum(n, 1))
+        return np.stack([np.tanh(m / esc), np.tanh(sd / esc), np.log1p(n) / 8], -1).astype(np.float32)
 
     def efecto_neuronas(d, hoy):
         """Para cada neurona (viva o por nacer) de cada área: cuánto cambiaría el error de la red si se prende o se
@@ -1645,56 +1658,59 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
         fecha = str(fechas[t].date()) if fechas is not None else str(t)
         g = net.gate_prom.numpy() if net.gate_prom is not None else np.ones(len(areas) - 1) / (len(areas) - 1)
         G, err = efecto_neuronas(np.arange(t - 2 - bloque + 1, t - 2 + 1), t)
-        V = net.vivas.numpy()
-        # lo que pasaría con cada opción en cada área (positivo = se equivoca menos)
-        #  apagar una neurona viva baja la máscara de 1 a 0: el error cambia en -G  -> beneficio = +G
-        #  prender una por nacer la sube de 0 a 1: el error cambia en +G           -> beneficio = -G
-        benef, feats, orden_poda, orden_crece = [], [], [], []
-        escala = float(np.abs(G).mean()) + 1e-12
-        for a in range(len(areas)):
-            viv = np.where(V[a] > 0)[0]; mue = np.where(V[a] == 0)[0]
-            bp = np.sort(G[a, viv])[::-1]; op = viv[np.argsort(-G[a, viv])]
-            bc = np.sort(-G[a, mue])[::-1]; oc = mue[np.argsort(G[a, mue])]
-            orden_poda.append(op); orden_crece.append(oc)
-            b = [0.0,
-                 float(bp[:1].sum()) if len(viv) > 1 else -np.inf,
-                 float(bp[:min(4, len(viv) - 1)].sum()) if len(viv) > 1 else -np.inf,
-                 float(bc[:1].sum()) if len(mue) else -np.inf,
-                 float(bc[:4].sum()) if len(mue) >= 4 else -np.inf]
-            benef.append(b)
-            peso = float(g[a]) * (len(areas) - 1) if a < len(areas) - 1 else 1.0
-            fin_ = lambda v: float(np.tanh(v / escala)) if np.isfinite(v) else -1.0
-            feats.append([fin_(b[1]), fin_(b[2]), fin_(b[3]), fin_(b[4]), peso, np.log2(1 + len(viv)) / 7,
-                          np.tanh(err), np.tanh((t - ultimo_cambio.get(a, p0)) / 250)])
-        feats = torch.tensor(feats, dtype=torch.float32)
-        benef = np.array(benef)
-        # aprende: en cada área, la mejor opción es la que más baja el error (si ninguna lo baja, dejar igual)
-        mejor = torch.from_numpy(np.argmax(benef, axis=1))
-        posible = torch.from_numpy(np.isfinite(benef))
-        lg = jard(feats).masked_fill(~posible, -1e9)
-        loss_j = torch.nn.functional.cross_entropy(lg, mejor)
-        opt_j.zero_grad(); loss_j.backward(); opt_j.step()
-        # decide ella, con todo lo que ha aprendido
+        V = net.vivas.numpy() > 0
+        # ayuda de hoy: viva = cuánto más se equivocaría si se apaga (-G); por nacer = cuánto menos si se prende (-G)
+        h = -G
+        escala_hist.append(float(np.abs(h).mean()) + 1e-12)
+        esc = float(np.mean(escala_hist))
+        reg["n"] += 1; reg["s1"] += h; reg["s2"] += h ** 2
+        # guarda cómo se veía cada neurona a los 1, 2, 4, 8... días, para después saber qué tan confiable era
+        R = resumen(reg["n"], reg["s1"], reg["s2"], esc)
+        X, Yj = [], []
+        for a in range(R.shape[0]):
+            for j in range(R.shape[1]):
+                n_ = int(reg["n"][a, j])
+                if n_ & (n_ - 1) == 0:
+                    fotos[a][j][n_] = R[a, j].tolist()
+                actual = float(R[a, j, 0])
+                for edad, f in fotos[a][j].items():
+                    if int(edad) * 2 <= n_:                      # lo que mostraba de joven -> lo que muestra ahora
+                        X.append(f); Yj.append(actual)
+        if X:                                                     # el área aprende qué tan confiable es una historia corta
+            X = torch.tensor(X); Yj = torch.tensor(Yj).unsqueeze(1)
+            loss_j = ((juez(X) - Yj) ** 2).mean()
+            opt_juez.zero_grad(); loss_j.backward(); opt_juez.step()
         with torch.no_grad():
-            acc = jard(feats).masked_fill(~posible, -1e9).argmax(1).numpy()
+            futuro = juez(torch.from_numpy(R)).squeeze(-1).numpy()  # lo que cree que va a mostrar cada neurona
+        # decide: poda a las vivas que no van a servir; hace nacer a las por nacer que sí van a servir
         necesita = 0
         with torch.no_grad():
-            for a, k in enumerate(acc):
-                c = CAMBIOS[int(k)]
-                if c < 0:
-                    q = -c
-                    net.vivas[a, torch.from_numpy(orden_poda[a][:q])] = 0.0
-                    eventos.append({"fecha": fecha, "tipo": "poda", "area": areas[a], "n": int(q)})
-                    ultimo_cambio[a] = t
-                elif c > 0:
-                    net.vivas[a, torch.from_numpy(orden_crece[a][:c])] = 1.0
-                    eventos.append({"fecha": fecha, "tipo": "crece", "area": areas[a], "n": int(c)})
+            for a in range(len(areas)):
+                viv = np.where(V[a])[0]; mue = np.where(~V[a])[0]
+                malas = viv[futuro[a, viv] < 0]
+                if len(malas) >= len(viv):                       # nunca deja un área sin neuronas
+                    malas = malas[np.argsort(futuro[a, malas])][:len(viv) - 1]
+                buenas = mue[futuro[a, mue] > 0]
+                for j in malas:
+                    net.vivas[a, j] = 0.0
+                for j in buenas:
+                    net.vivas[a, j] = 1.0
+                for j in np.r_[malas, buenas].astype(int):       # empieza una historia nueva
+                    for k in reg:
+                        reg[k][a, j] = 0.0
+                    fotos[a][j] = {}
+                if len(malas):
+                    eventos.append({"fecha": fecha, "tipo": "poda", "area": areas[a], "n": int(len(malas))})
+                if len(buenas):
+                    eventos.append({"fecha": fecha, "tipo": "crece", "area": areas[a], "n": int(len(buenas))})
+                if len(malas) or len(buenas):
                     ultimo_cambio[a] = t
                 necesita = max(necesita, 4 - int((net.vivas[a] == 0).sum()))
         if necesita > 0:                                          # sin límite: siempre hay lugar para que nazcan
             h_ = net.vivas.shape[1]
             net = expandir_red(net, nf, Y.shape[2], h_ + -(-necesita // 4) * 4)
             opt = torch.optim.Adam(list(net.parameters()) + [tengo_peso], lr=LR, weight_decay=1e-4)
+            crecer_registros(net.vivas.shape[1])
         if (t - p0) % 5 == 0:
             historia.append({"fecha": fecha, "neuronas": {areas[a]: int(net.vivas[a].sum()) for a in range(len(areas))},
                              "peso": {areas[a]: round(float(g[a]), 3) for a in range(len(areas) - 1)}})
@@ -1750,7 +1766,8 @@ def aprender_continuo(F, Y, R, spyR, tr_list, seed=0, bloque=16, pasos_dia=2, co
                                         columns=[tickers[i] for i in sel] + ["SPY"]),
                       "ultimo": fe[fin], "areas": areas, "nf": nf, "objetivo": objetivo,
                       "hid": int(net.vivas.shape[1]),
-                      "jardinera": jard.state_dict(), "opt_jardinera": opt_j.state_dict(), }
+                      "area_aprendizaje": {"juez": juez.state_dict(), "reg": {k: v.tolist() for k, v in reg.items()},
+                                           "fotos": fotos, "escala": escala_hist[-5000:]}}
     Wf = np.zeros((T, N + 1), dtype=np.float32)
     Wf[:, sel] = W[:, :-1]
     Wf[:, -1] = W[:, -1]
